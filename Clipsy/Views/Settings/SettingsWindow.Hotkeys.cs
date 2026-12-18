@@ -279,6 +279,43 @@ public sealed partial class SettingsWindow
         Content.KeyUp -= OnRebindKeyUp;
     }
 
+    private int _debugPresses;
+    private long _lastDebugPress;
+
+    private void OnDebugKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (NavInfo.IsChecked != true || _listeningButton != null) return;
+        if (e.Key is VirtualKey.Control or VirtualKey.Shift
+            or VirtualKey.LeftControl or VirtualKey.RightControl
+            or VirtualKey.LeftShift or VirtualKey.RightShift) return;
+
+        if (e.Key != VirtualKey.D || !IsDown(VirtualKey.Control) || !IsDown(VirtualKey.Shift)
+            || IsDown(VirtualKey.Menu) || IsDown(VirtualKey.LeftWindows) || IsDown(VirtualKey.RightWindows))
+        {
+            _debugPresses = 0;
+            return;
+        }
+
+        e.Handled = true;
+        if (e.KeyStatus.WasKeyDown) return;
+
+        long now = System.Environment.TickCount64;
+        if (now - _lastDebugPress > 1000) _debugPresses = 0;
+        _lastDebugPress = now;
+        if (++_debugPresses < 6) return;
+
+        _draft.DebugUnlocked = true;
+        MarkChanged();
+        NavDebug.Visibility = Visibility.Visible;
+        NavDebug.IsChecked = true;
+        NavDebug.Focus(FocusState.Keyboard);
+    }
+
+    private void OnDebugKeyUp(object sender, KeyRoutedEventArgs e)
+    {
+        if (IsModifierOnly(e.Key)) _debugPresses = 0;
+    }
+
     private static bool IsModifierOnly(VirtualKey key)
     {
         return key is VirtualKey.Control or VirtualKey.Shift or VirtualKey.Menu

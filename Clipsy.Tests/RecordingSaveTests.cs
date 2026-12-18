@@ -9,6 +9,37 @@ namespace Clipsy.Tests;
 
 public class RecordingSaveTests
 {
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Rename_retries_sharing_violation_and_preserves_source_on_timeout(bool release)
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        try
+        {
+            string dest = Path.Combine(directory.FullName, "video.mp4");
+            string source = FFmpegService.PartialPath(dest);
+            File.WriteAllText(source, "complete");
+            using var reader = File.OpenRead(source);
+            var save = RecordingFile.FinalizeAsync(source, dest, release ? 5000 : 150);
+            if (release)
+            {
+                await Task.Delay(250);
+                reader.Dispose();
+                await save;
+                Assert.Equal("complete", File.ReadAllText(dest));
+                Assert.False(File.Exists(source));
+            }
+            else
+            {
+                await Assert.ThrowsAsync<IOException>(() => save);
+                Assert.Equal("complete", File.ReadAllText(source));
+                Assert.False(File.Exists(dest));
+            }
+        }
+        finally { directory.Delete(true); }
+    }
+
     [Fact]
     public async Task Save_waits_for_the_recorder_to_release_its_file()
     {

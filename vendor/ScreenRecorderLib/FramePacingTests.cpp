@@ -28,6 +28,16 @@ int main() {
     const long long wait = FramePacing::TimeUntilNextFrame(recovered, recovered, duration);
     if (wait <= 0 || recovered + wait != 11 * duration) return 3;
     if (FramePacing::TimeUntilNextFrame(0, 0, 0) != 0) return 4;
+    long long position = 0;
+    const auto late = 3 * duration;
+    for (int i = 0; i < 3; ++i) {
+        if (FramePacing::TimeUntilNextFrame(late, position, duration) != 0) return 5;
+        position += FramePacing::DisplayDuration(late - position, duration);
+    }
+    if (position != late || FramePacing::TimeUntilNextFrame(late, position, duration) != duration) return 6;
+    if (FramePacing::DisplayDuration(60 * duration, duration) != 60 * duration) return 7;
+    if (FramePacing::IsStale(1000000, 500001) || !FramePacing::IsStale(1000000, 500000)) return 8;
+    if (FramePacing::DisplayDuration(4 * duration, duration) != duration) return 9;
     std::puts("Frame pacing tests passed");
     return 0;
 }

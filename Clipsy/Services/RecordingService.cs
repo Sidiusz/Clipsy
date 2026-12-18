@@ -14,15 +14,14 @@ namespace Clipsy.Services;
 public sealed class RecordingService : IDisposable
 {
     private Recorder? _recorder;
+    private RecordingInput? _input;
     private RecordingTimerResolution? _timerResolution;
-    // Register every monitor once so a live region can move/resize across
-    // displays without trying to add recording sources after the encoder starts.
+    // Register the layout once. Direct capture opens only displays touching the current crop.
     private readonly List<DisplayRecordingSource> _sources = new();
     private readonly List<Rectangle> _sourceMonitors = new(); // parallel to _sources
     private Rectangle _sourceCanvasBounds;
-    // One display: ScreenRecorderLib draws a lone source unscaled into a surface the size of the
-    // video frame (the screen's top-left corner), so no frame size is set and the display is scaled instead.
-    private bool _singleSource;
+    // The legacy Desktop Duplication compositor needs a pre-scaled source on one display.
+    private bool _preScaleSingleDisplay;
     private double _canvasScale = 1.0;
     private int _outW, _outH;
     private Rectangle _activeRegion;
@@ -44,9 +43,8 @@ public sealed class RecordingService : IDisposable
     private long _startedTick;
     private string _summary = string.Empty;
 
-    /// <summary>Screen recordings capture through Windows Graphics Capture; Desktop Duplication
-    /// misses updates from some apps (flip-model windows) and only re-sends a frame every 500 ms.</summary>
     public bool UsesGraphicsCapture { get; private set; }
+    private RecorderApi DisplayApi => UsesGraphicsCapture ? RecorderApi.WindowsGraphicsCapture : RecorderApi.DesktopDuplication;
 
     public void Start(int x, int y, int width, int height, string? overrideCodec = null, bool desktopDuplication = false)
     {
@@ -60,7 +58,7 @@ public sealed class RecordingService : IDisposable
         (_outW, _outH) = (outW, outH);
         BuildSources(x, y, width, height, cursor);
         var crop = GetCanvasCrop(_activeRegion);
-        Diagnostics.Log($"Recording region={_activeRegion} canvas={_sourceCanvasBounds} scale={_canvasScale:0.###} crop={crop.Left},{crop.Top},{crop.Width},{crop.Height} out={outW}x{outH} fps={ResolveFramerate(SettingsService.Instance.Settings.VideoFramerate, _fpsDevices)} api={(UsesGraphicsCapture ? "WGC" : "DDA")} monitors={string.Join(";", _sourceMonitors)}");
+        Diagnostics.Log($"Recording region={_activeRegion} canvas={_sourceCanvasBounds} scale={_canvasScale:0.###} crop={crop.Left},{crop.Top},{crop.Width},{crop.Height} out={outW}x{outH} fps={ResolveFramerate(SettingsService.Instance.Settings.VideoFramerate, _fpsDevices)} api={DisplayApi} monitors={string.Join(";", _sourceMonitors)}");
         StartRecorder(_sources.Cast<RecordingSourceBase>().ToList(), width, height, crop,
             overrideCodec, systemAudio: true, cursor);
     }
@@ -142,7 +140,7 @@ public sealed class RecordingService : IDisposable
             OutputOptions = new OutputOptions
             {
                 RecorderMode = RecorderMode.Video,
-                OutputFrameSize = _singleSource ? null : new ScreenSize(outW, outH),
+                OutputFrameSize = _preScaleSingleDisplay ? null : new ScreenSize(outW, outH),
                 SourceRect = sourceRect,
                 Stretch = StretchMode.Uniform,
             },
@@ -154,6 +152,8 @@ public sealed class RecordingService : IDisposable
                 // Variable-rate MP4s declare no frame rate: players guess (60 fps showed as 120) and editors drift.
                 IsFixedFramerate = true,
                 IsHardwareEncodingEnabled = true,
+                // Check the requested output codec: VP9 and AV1 also use an intermediate H.264 stream.
+                UseDirectNvenc = s.UseDirectNvenc && s.SupportsDirectNvenc(),
                 IsThrottlingDisabled = false,
                 IsLowLatencyEnabled = false,
                 IsMp4FastStartEnabled = true,
@@ -186,7 +186,8 @@ public sealed class RecordingService : IDisposable
         Diagnostics.RotateIfLarge(NativeLogPath);
         long sincePrevious = _lastEndedTick == 0 ? -1 : Environment.TickCount64 - _lastEndedTick;
         _summary = $"codec={(overrideCodec ?? s.VideoCodec)} out={outW}x{outH} fps={options.VideoEncoderOptions.Framerate} " +
-                   $"bitrate={s.VideoBitrateMbps}Mbps api={(sources[0] is WindowRecordingSource ? "window" : UsesGraphicsCapture ? "WGC" : "DDA")} " +
+                   $"bitrate={s.VideoBitrateMbps}Mbps api={(sources[0] is WindowRecordingSource ? "window" : DisplayApi.ToString())} " +
+                   $"directNvencRequested={options.VideoEncoderOptions.UseDirectNvenc} " +
                    $"systemAudio={systemAudio} mic={(mic ? (s.MicrophoneMuted ? "muted" : "on") : "off")} appAudio={_appAudio != null} cursor={cursor}";
         Diagnostics.Log($"Recorder start: {_summary} sincePrevious={(sincePrevious < 0 ? "none" : sincePrevious + "ms")}");
         _startedTick = Environment.TickCount64;
@@ -194,6 +195,8 @@ public sealed class RecordingService : IDisposable
         try
         {
             _recorder = Recorder.CreateRecorder(options);
+            if (s.InputDisplay.Enabled && (Microsoft.UI.Xaml.Application.Current as App)?.Hotkey is { } pump)
+                _input = new(pump, _recorder, s.InputDisplay);
             _recorder.OnRecordingComplete += OnComplete;
             _recorder.OnRecordingFailed += OnFailed;
             _recorder.OnStatusChanged += OnStatusChanged;
@@ -201,6 +204,7 @@ public sealed class RecordingService : IDisposable
         }
         catch
         {
+            _input?.Dispose();
             ReleaseTimerResolution();
             throw;
         }
@@ -210,6 +214,7 @@ public sealed class RecordingService : IDisposable
     private void OnStatusChanged(object? sender, RecordingStatusEventArgs e)
     {
         Diagnostics.LogInBackground($"Recorder status: {e.Status} at {Environment.TickCount64 - _startedTick}ms");
+        _input?.SetActive(e.Status == RecorderStatus.Recording);
         if (e.Status == RecorderStatus.Recording) _appAudio?.Resume();
         else _appAudio?.Pause();
     }
@@ -245,8 +250,8 @@ public sealed class RecordingService : IDisposable
             throw new InvalidOperationException("No display recording sources are available.");
         _sourceCanvasBounds = monitors.Select(m => m.Bounds).Aggregate(Rectangle.Union);
         var region = new Rectangle(rx, ry, rw, rh);
-        _singleSource = monitors.Count == 1;
-        _canvasScale = _singleSource && _outH < (rh & ~1) ? (double)_outH / rh : 1.0;
+        _preScaleSingleDisplay = !UsesGraphicsCapture && monitors.Count == 1;
+        _canvasScale = _preScaleSingleDisplay && _outH < (rh & ~1) ? (double)_outH / rh : 1.0;
         foreach (var (name, bounds) in monitors)
         {
             bool active = Intersects(region, bounds);
@@ -257,7 +262,7 @@ public sealed class RecordingService : IDisposable
                 IsVideoCaptureEnabled = active,
                 IsCursorCaptureEnabled = cursor,
                 Stretch = StretchMode.None,
-                RecorderApi = UsesGraphicsCapture ? RecorderApi.WindowsGraphicsCapture : RecorderApi.DesktopDuplication,
+                RecorderApi = DisplayApi,
                 IsBorderRequired = false,
             };
             if (_canvasScale < 1)
@@ -352,7 +357,7 @@ public sealed class RecordingService : IDisposable
         }
         }
     }
-    public void Stop() { lock (_recorderLock) _recorder?.Stop(); }
+    public void Stop() { lock (_recorderLock) { _input?.Dispose(); _recorder?.Stop(); } }
 
     public void SetMicMuted(bool muted)
     {
@@ -430,7 +435,8 @@ public sealed class RecordingService : IDisposable
             {
                 SourceRect = GetCanvasCrop(region),
             });
-            for (int i = 0; i < _sources.Count; i++)
+            // Direct capture selects displays from the same crop snapshot it uses to copy pixels.
+            for (int i = 0; !UsesGraphicsCapture && i < _sources.Count; i++)
             {
                 _sources[i].IsVideoCaptureEnabled = Intersects(region, _sourceMonitors[i]);
                 builder.SetUpdatedRecordingSource(_sources[i]);
@@ -486,6 +492,7 @@ public sealed class RecordingService : IDisposable
 
     private void OnComplete(object? sender, RecordingCompleteEventArgs e)
     {
+        _input?.Dispose();
         ReleaseTimerResolution();
         _lastEndedTick = Environment.TickCount64;
         long size = -1;
@@ -497,6 +504,7 @@ public sealed class RecordingService : IDisposable
 
     private void OnFailed(object? sender, RecordingFailedEventArgs e)
     {
+        _input?.Dispose();
         ReleaseTimerResolution();
         _lastEndedTick = Environment.TickCount64;
         Diagnostics.Log($"Recorder failed after {_lastEndedTick - _startedTick}ms: {e.Error} ({_summary}); details in {NativeLogPath}");
@@ -506,6 +514,7 @@ public sealed class RecordingService : IDisposable
 
     public void Dispose()
     {
+        _input?.Dispose();
         try
         {
             lock (_recorderLock)

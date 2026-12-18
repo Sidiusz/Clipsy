@@ -2,7 +2,7 @@
   <PropertyGroup>
     <TargetFramework>net8.0</TargetFramework>
     <PackageId>ScreenRecorderLib</PackageId>
-    <Version>6.6.0-clipsy.2</Version>
+    <Version>6.6.0-clipsy.24</Version>
     <Authors>Sverre Skodje</Authors>
     <Description>ScreenRecorderLib 6.6.0 with Clipsy capture interval and frame pacing patches.</Description>
     <PackageLicenseFile>LICENSE</PackageLicenseFile>

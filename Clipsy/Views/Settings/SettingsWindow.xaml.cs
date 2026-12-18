@@ -117,6 +117,9 @@ public sealed partial class SettingsWindow : Window
         ["resolution"] = "video",
         ["framerate"] = "video",
         ["vid-cursor"] = "video",
+        ["direct-nvenc"] = "video",
+        ["input-display"] = "debug",
+        ["debug-unlocked"] = "debug",
         ["bitrate"] = "video",
         ["vid-format"] = "video",
         ["mic-enabled"] = "video",
@@ -131,11 +134,19 @@ public sealed partial class SettingsWindow : Window
     public SettingsWindow()
     {
         InitializeComponent();
+        Activated += (_, args) =>
+        {
+            if (args.WindowActivationState == WindowActivationState.Deactivated)
+                _debugPresses = 0;
+        };
         ThemeService.Register(Content as FrameworkElement);
         _hwnd = WindowNative.GetWindowHandle(this);
+        if (!SetWindowSubclass(_hwnd, SizeHook, 1, 0))
+            Diagnostics.Log("SettingsWindow: could not install minimum size handler");
         _draft = SettingsService.Instance.Settings.Clone();
         HotkeyList.ItemsSource = _hotkeyRows;
         PresetToggles();
+        ConnectInputPreview();
 
         try
         {
@@ -160,6 +171,7 @@ public sealed partial class SettingsWindow : Window
         Closed += (_, _) =>
         {
             _windowClosed = true;
+            StopInputPreview();
             _appWindow.Closing -= OnAppWindowClosing;
             _tipTimer?.Stop();
             _notifyTimer?.Stop();
@@ -252,7 +264,7 @@ public sealed partial class SettingsWindow : Window
             ThemeService.ApplyTo(Content as FrameworkElement);
             VersionLabel.Text = Strings.Get("VersionPrefix") + GetVersion();
             BuildDateLabel.Text = GetBuildDate();
-            foreach (var rb in new[] { NavGeneral, NavCapture, NavVideo, NavOcr, NavGif, NavHotkeys, NavNotifications, NavInfo })
+            foreach (var rb in NavList.Children.OfType<RadioButton>())
                 if (rb.IsChecked == true) { OnNavChecked(rb, new RoutedEventArgs()); break; }
         }
         catch (Exception ex) { Diagnostics.Show("SettingsWindow.SetupOnce", ex); }
@@ -386,6 +398,46 @@ public sealed partial class SettingsWindow : Window
 
     private const int OffScreen = -32000;
     private const int WinW = 940, WinH = 640;
+    private const int MinWinW = 900, MinWinH = 600;
+
+    private delegate nint SubclassProc(nint hwnd, uint message, nint wParam, nint lParam, nuint id, nint data);
+    private static readonly SubclassProc SizeHook = LimitWindowSize;
+    [DllImport("comctl32.dll")] private static extern bool SetWindowSubclass(nint hwnd, SubclassProc proc, nuint id, nint data);
+    [DllImport("comctl32.dll")] private static extern bool RemoveWindowSubclass(nint hwnd, SubclassProc proc, nuint id);
+    [DllImport("comctl32.dll")] private static extern nint DefSubclassProc(nint hwnd, uint message, nint wParam, nint lParam);
+    [DllImport("user32.dll")] private static extern nint MonitorFromWindow(nint hwnd, uint flags);
+    [DllImport("user32.dll")] private static extern bool GetMonitorInfoW(nint monitor, ref MonitorInfo info);
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MonitorInfo { public int Size; public POINT MonitorStart, MonitorEnd, WorkStart, WorkEnd; public uint Flags; }
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MinMaxInfo { public POINT Reserved, MaxSize, MaxPosition, MinTrack, MaxTrack; }
+
+    private static unsafe nint LimitWindowSize(nint hwnd, uint message, nint wParam, nint lParam, nuint id, nint data)
+    {
+        if (message == 0x0082) RemoveWindowSubclass(hwnd, SizeHook, id); // WM_NCDESTROY
+        var result = DefSubclassProc(hwnd, message, wParam, lParam);
+        if (message != 0x0024 || lParam == 0) return result; // WM_GETMINMAXINFO
+
+        double scale = Math.Max(1, GetDpiForWindow(hwnd) / 96d);
+        int width = (int)Math.Ceiling(MinWinW * scale), height = (int)Math.Ceiling(MinWinH * scale);
+        var monitor = new MonitorInfo { Size = sizeof(MonitorInfo) };
+        if (GetMonitorInfoW(MonitorFromWindow(hwnd, 2), ref monitor))
+        {
+            width = Math.Min(width, monitor.WorkEnd.X - monitor.WorkStart.X);
+            height = Math.Min(height, monitor.WorkEnd.Y - monitor.WorkStart.Y);
+        }
+        var info = (MinMaxInfo*)lParam;
+        info->MinTrack.X = Math.Max(info->MinTrack.X, width);
+        info->MinTrack.Y = Math.Max(info->MinTrack.Y, height);
+        return result;
+    }
+
+    // A small work area or forced snap can still leave less room than the minimum.
+    private void OnBodySizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        SettingsBody.Width = Math.Max(880, e.NewSize.Width);
+        SettingsBody.Height = Math.Max(540, e.NewSize.Height);
+    }
     private const int GWL_EXSTYLE      = -20;
     private const int WS_EX_TOOLWINDOW = 0x00000080;
     private const int WS_EX_APPWINDOW  = 0x00040000;
@@ -460,6 +512,7 @@ public sealed partial class SettingsWindow : Window
         DynamicIslandsSwitch.IsChecked   = _draft.DynamicToolbarIslands;
         EyedropperCopyHexSwitch.IsChecked = _draft.CopyEyedropperHexToClipboard;
         VideoCursorSwitch.IsChecked      = _draft.CaptureVideoCursor;
+        DirectNvencSwitch.IsChecked      = _draft.UseDirectNvenc;
         MicEnabledSwitch.IsChecked       = _draft.MicrophoneEnabled;
         WindowAudioSwitch.IsChecked      = _draft.WindowAudio == "app";
         GifDitherSwitch.IsChecked        = _draft.GifDither;
@@ -476,6 +529,9 @@ public sealed partial class SettingsWindow : Window
     private void Load()
     {
         _loading = true;
+        if (!_draft.DebugUnlocked && NavDebug.IsChecked == true) NavGeneral.IsChecked = true;
+        NavDebug.Visibility = _draft.DebugUnlocked ? Visibility.Visible : Visibility.Collapsed;
+        LoadInputOptions(_draft.InputDisplay);
         SelectComboByTag(LangBox, _draft.Language);
         SelectSegment(_draft.Theme, ThemeBtnAuto, ThemeBtnDark, ThemeBtnLight);
         SelectComboByTag(OcrEngineBox, _draft.OcrEngine);
@@ -512,6 +568,7 @@ public sealed partial class SettingsWindow : Window
         EyedropperCopyHexSwitch.IsChecked = _draft.CopyEyedropperHexToClipboard;
         SelectComboByTag(VideoFormatBox, _draft.VideoFormat);
         VideoCursorSwitch.IsChecked = _draft.CaptureVideoCursor;
+        DirectNvencSwitch.IsChecked = _draft.UseDirectNvenc;
 
         JpgQualitySlider.Minimum = 50;
         JpgQualitySlider.Maximum = 100;
@@ -536,6 +593,7 @@ public sealed partial class SettingsWindow : Window
         UpdateNotifySubPanelState();
 
         SelectRadio(_draft.VideoCodec, RadioCodecH264, RadioCodecH265, RadioCodecVp9, RadioCodecAv1);
+        UpdateDirectNvencAvailability();
         SelectSegment(_draft.VideoResolution, ResBtn480p, ResBtn720p, ResBtn1080p, ResBtn1440p, ResBtnOriginal);
         // A framerate with no button (e.g. 24 via CLI) shows none selected and is kept by Collect().
         foreach (var btn in new[] { FpsBtn15, FpsBtn30, FpsBtn60, FpsBtnNative })
@@ -606,6 +664,7 @@ public sealed partial class SettingsWindow : Window
 
     private void Collect()
     {
+        _draft.InputDisplay = ReadInputOptions();
         _draft.Language = ComboTagOr(LangBox, _draft.Language);
         _draft.Theme = SelectedSegmentTag(ThemeBtnAuto, ThemeBtnDark, ThemeBtnLight);
         _draft.OcrEngine = ComboTagOr(OcrEngineBox, _draft.OcrEngine);
@@ -639,6 +698,8 @@ public sealed partial class SettingsWindow : Window
         _draft.NotifyHints            = NotifyHintsSwitch.IsChecked     == true;
 
         _draft.VideoCodec = SelectedRadioTag(RadioCodecH264, RadioCodecH265, RadioCodecVp9, RadioCodecAv1);
+        UpdateDirectNvencAvailability();
+        _draft.UseDirectNvenc = DirectNvencSwitch.IsChecked == true;
         _draft.VideoResolution = SelectedSegmentTag(ResBtn480p, ResBtn720p, ResBtn1080p, ResBtn1440p, ResBtnOriginal);
         foreach (var btn in new[] { FpsBtn15, FpsBtn30, FpsBtn60, FpsBtnNative })
             if (btn.IsChecked == true && int.TryParse(btn.Tag as string, out var vfps)) _draft.VideoFramerate = vfps;
@@ -676,6 +737,18 @@ public sealed partial class SettingsWindow : Window
         foreach (var btn in btns)
             if (btn.IsChecked == true) return (btn.Tag as string) ?? string.Empty;
         return btns.Length > 0 ? (btns[0].Tag as string) ?? string.Empty : string.Empty;
+    }
+
+    private void UpdateDirectNvencAvailability()
+    {
+        bool supported = _draft.SupportsDirectNvenc();
+        DirectNvencSwitch.IsEnabled = supported;
+        DirectNvencBlocked.Visibility = supported ? Visibility.Collapsed : Visibility.Visible;
+        if (!supported)
+        {
+            DirectNvencSwitch.IsChecked = false;
+            DirectNvencBlocked.Text = string.Format(Strings.Get("DirectNvencBlocked"), _draft.VideoCodec);
+        }
     }
 
     private static void SelectRadio(string tag, params RadioButton[] radios)
@@ -847,6 +920,8 @@ public sealed partial class SettingsWindow : Window
     {
         _dirty.Clear();
         if (_draft.Language != _initial.Language) _dirty.Add("lang");
+        if (_draft.InputDisplay != _initial.InputDisplay) _dirty.Add("input-display");
+        if (_draft.DebugUnlocked != _initial.DebugUnlocked) _dirty.Add("debug-unlocked");
         if (_draft.Theme != _initial.Theme) _dirty.Add("theme");
         if (_draft.OcrEngine != _initial.OcrEngine) _dirty.Add("ocr");
         if (_draft.TesseractLanguages != _initial.TesseractLanguages) _dirty.Add("ocr");
@@ -863,6 +938,7 @@ public sealed partial class SettingsWindow : Window
         if (_draft.DynamicToolbarIslands != _initial.DynamicToolbarIslands) _dirty.Add("dyn-islands");
         if (_draft.VideoFormat != _initial.VideoFormat) _dirty.Add("vid-format");
         if (_draft.CaptureVideoCursor != _initial.CaptureVideoCursor) _dirty.Add("vid-cursor");
+        if (_draft.UseDirectNvenc != _initial.UseDirectNvenc) _dirty.Add("direct-nvenc");
         if (_draft.JpgQuality != _initial.JpgQuality) _dirty.Add("jpg-q");
         if (_draft.AfterSaveAction != _initial.AfterSaveAction) _dirty.Add("after-save");
         if (_draft.EyedropperModifier != _initial.EyedropperModifier) _dirty.Add("eyedropper-mod");
@@ -926,6 +1002,7 @@ public sealed partial class SettingsWindow : Window
         SetLabel(LblEyedropperCopyHex, "LblEyedropperCopyHex", _dirty.Contains("eyedropper-copy"));
         SetLabel(LblVideoFormat, "LblVideoFormat", _dirty.Contains("vid-format"));
         SetLabel(LblVideoCursor, "LblVideoCursor", _dirty.Contains("vid-cursor"));
+        SetLabel(LblDirectNvenc, "LblDirectNvenc", _dirty.Contains("direct-nvenc"));
         SetLabel(LblWindowAudio, "LblWindowAudio", _dirty.Contains("window-audio"));
         SetLabel(LblJpgQuality, "LblJpgQuality", _dirty.Contains("jpg-q"));
         SetLabel(LblAfterSave, "LblAfterSave", _dirty.Contains("after-save"));
@@ -949,6 +1026,7 @@ public sealed partial class SettingsWindow : Window
         SetNavLabel(NavHotkeysLabel, "TabHotkeys", "hotkeys");
         SetNavLabel(NavNotificationsLabel, "TabNotifications", "notifications");
         SetNavLabel(NavInfoLabel,    "TabInfo",    "info");
+        SetNavLabel(NavDebugLabel, "TabDebug", "debug");
     }
 
     private static void SetLabel(TextBlock lbl, string stringKey, bool dirty)
@@ -1439,6 +1517,9 @@ public sealed partial class SettingsWindow : Window
         if (sender is not RadioButton rb) return;
         if (PaneGeneral is null) return;
         var key = rb.Tag as string;
+        if (key != "info") _debugPresses = 0;
+        if (key == "debug")
+            DebugBuildInfo.Text = $"Clipsy {GetVersion()} ({RuntimeInformation.ProcessArchitecture})\n{RuntimeInformation.OSDescription}\n{RuntimeInformation.FrameworkDescription}";
 
         PaneGeneral.Visibility = key == "general" ? Visibility.Visible : Visibility.Collapsed;
         PaneCapture.Visibility = key == "capture" ? Visibility.Visible : Visibility.Collapsed;
@@ -1448,6 +1529,9 @@ public sealed partial class SettingsWindow : Window
         PaneHotkeys.Visibility       = key == "hotkeys"       ? Visibility.Visible : Visibility.Collapsed;
         PaneNotifications.Visibility = key == "notifications" ? Visibility.Visible : Visibility.Collapsed;
         PaneInfo.Visibility          = key == "info"          ? Visibility.Visible : Visibility.Collapsed;
+        PaneDebug.Visibility         = key == "debug"         ? Visibility.Visible : Visibility.Collapsed;
+        if (key == "debug") RenderInputPreview();
+        else StopInputPreview();
 
         SnapNavVisuals();
 
@@ -1461,6 +1545,7 @@ public sealed partial class SettingsWindow : Window
             "hotkeys"       => PaneHotkeys,
             "notifications" => PaneNotifications,
             "info"          => PaneInfo,
+            "debug"         => PaneDebug,
             _               => null,
         };
         if (shown != null)
@@ -1477,7 +1562,7 @@ public sealed partial class SettingsWindow : Window
     private void RefreshNavIcons()
     {
         string? key = null;
-        foreach (var rb in new[] { NavGeneral, NavCapture, NavVideo, NavOcr, NavGif, NavHotkeys, NavNotifications, NavInfo })
+        foreach (var rb in NavList.Children.OfType<RadioButton>())
             if (rb?.IsChecked == true) { key = rb.Tag as string; break; }
 
         try
@@ -1492,6 +1577,7 @@ public sealed partial class SettingsWindow : Window
             IconNavHotkeys.Foreground       = key == "hotkeys"       ? accent : dim;
             IconNavNotifications.Foreground = key == "notifications" ? accent : dim;
             IconNavInfo.Foreground          = key == "info"          ? accent : dim;
+            IconNavDebug.Foreground         = key == "debug"         ? accent : dim;
         }
         catch { }
     }
@@ -1500,7 +1586,7 @@ public sealed partial class SettingsWindow : Window
     // the style Foreground resolves against the app theme until a state re-applies.
     private void SnapNavVisuals()
     {
-        foreach (var rb in new[] { NavGeneral, NavCapture, NavVideo, NavOcr, NavGif, NavHotkeys, NavNotifications, NavInfo })
+        foreach (var rb in NavList.Children.OfType<RadioButton>())
         {
             if (rb == null) continue;
             VisualStateManager.GoToState(rb, rb.IsChecked == true ? "Checked" : "Unchecked", false);

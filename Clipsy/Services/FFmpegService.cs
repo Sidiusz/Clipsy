@@ -203,7 +203,7 @@ public sealed class FFmpegService
         {
             if (await RunAsync(args, ct: ct))
             {
-                File.Move(partial, output, overwrite: true);
+                await RecordingFile.FinalizeAsync(partial, output);
                 return true;
             }
         }

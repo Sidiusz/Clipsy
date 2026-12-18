@@ -546,12 +546,13 @@
     </Style>
 
     <!-- Group card used inside Settings -->
+    <Thickness x:Key="ClipsyGroupPadding">18</Thickness>
     <Style x:Key="ClipsyGroupCard" TargetType="Border">
         <Setter Property="Background" Value="{ThemeResource ClipsyBg2Brush}" />
         <Setter Property="BorderBrush" Value="{ThemeResource ClipsyBorderSubtleBrush}" />
         <Setter Property="BorderThickness" Value="1" />
         <Setter Property="CornerRadius" Value="{StaticResource ClipsyRadiusLg}" />
-        <Setter Property="Padding" Value="18" />
+        <Setter Property="Padding" Value="{StaticResource ClipsyGroupPadding}" />
     </Style>
 
     <!-- Hairline divider used between rows -->
@@ -574,19 +575,37 @@
         <Setter Property="CharacterSpacing" Value="60" />
     </Style>
 
+    <!-- 13 body -->
+    <Style x:Key="ClipsyBody" TargetType="TextBlock">
+        <Setter Property="FontFamily" Value="{StaticResource ClipsyFontFamily}" />
+        <Setter Property="Foreground" Value="{ThemeResource ClipsyText2Brush}" />
+        <Setter Property="FontSize" Value="13" />
+    </Style>
+
+    <!-- Shared by settings cards and groups inside lists. -->
+    <Style x:Key="ClipsyGroupHeader" TargetType="ContentControl">
+        <Setter Property="IsTabStop" Value="False" />
+        <Setter Property="BorderThickness" Value="0,0,0,1" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ContentControl">
+                    <Border Background="{ThemeResource ClipsyBg1Brush}"
+                            BorderBrush="{ThemeResource ClipsyBorderSubtleBrush}"
+                            BorderThickness="{TemplateBinding BorderThickness}" Padding="14,8">
+                        <TextBlock Text="{Binding Content, RelativeSource={RelativeSource TemplatedParent}}"
+                                   Style="{StaticResource ClipsyLabel}" />
+                    </Border>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
     <!-- 13 / 500 strong body -->
     <Style x:Key="ClipsyBodyStrong" TargetType="TextBlock">
         <Setter Property="FontFamily" Value="{StaticResource ClipsyFontFamily}" />
         <Setter Property="Foreground" Value="{ThemeResource ClipsyTextBrush}" />
         <Setter Property="FontSize" Value="13" />
         <Setter Property="FontWeight" Value="{StaticResource ClipsyFontWeightStrong}" />
-    </Style>
-
-    <!-- 13 body -->
-    <Style x:Key="ClipsyBody" TargetType="TextBlock">
-        <Setter Property="FontFamily" Value="{StaticResource ClipsyFontFamily}" />
-        <Setter Property="Foreground" Value="{ThemeResource ClipsyText2Brush}" />
-        <Setter Property="FontSize" Value="13" />
     </Style>
 
     <!-- 11 helper (parameter descriptions) -->

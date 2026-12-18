@@ -1,5 +1,220 @@
+diff --git a/ScreenRecorderLib/Options.h b/ScreenRecorderLib/Options.h
+index ee37fff..74f3f33 100644
+--- a/ScreenRecorderLib/Options.h
++++ b/ScreenRecorderLib/Options.h
+@@ -299,6 +299,7 @@ namespace ScreenRecorderLib {
+ 				OnPropertyChanged("IsThrottlingDisabled");
+ 			}
+ 		}
++		property bool UseDirectNvenc;
+ 		/// <summary>
+ 		///Faster rendering, but can affect quality. Use when speed is more important than quality.
+ 		/// </summary>
+diff --git a/ScreenRecorderLib/Recorder.cpp b/ScreenRecorderLib/Recorder.cpp
+index 33b4601..ba63567 100644
+--- a/ScreenRecorderLib/Recorder.cpp
++++ b/ScreenRecorderLib/Recorder.cpp
+@@ -48,6 +48,7 @@ void Recorder::SetOptions(RecorderOptions^ options) {
+ 			encoderOptions->SetLowLatencyModeEnabled(options->VideoEncoderOptions->IsLowLatencyEnabled);
+ 			encoderOptions->SetFastStartEnabled(options->VideoEncoderOptions->IsMp4FastStartEnabled);
+ 			encoderOptions->SetHardwareEncodingEnabled(options->VideoEncoderOptions->IsHardwareEncodingEnabled);
++			encoderOptions->UseDirectNvenc = options->VideoEncoderOptions->UseDirectNvenc;
+ 			encoderOptions->SetFragmentedMp4Enabled(options->VideoEncoderOptions->IsFragmentedMp4Enabled);
+ 			m_Rec->SetEncoderOptions(encoderOptions);
+ 		}
+diff --git a/ScreenRecorderLib/Recorder.h b/ScreenRecorderLib/Recorder.h
+index d637fc4..7d90214 100644
+--- a/ScreenRecorderLib/Recorder.h
++++ b/ScreenRecorderLib/Recorder.h
+@@ -89,6 +89,18 @@ namespace ScreenRecorderLib {
+ 		void SetDynamicOptions(DynamicOptions^ options);
+ 
+ 	public:
++		void SetVideoBadge(cli::array<Byte>^ pixels, int width, int height, int corner) {
++			if (!m_Rec) return;
++			if (!pixels || !pixels->Length) {
++				m_Rec->badge.Publish(nullptr, 0, 0, 0);
++				return;
++			}
++			if (width < 1 || height < 1 || width > 4096 || height > 4096 ||
++				pixels->Length != width * height * 4 || corner < 0 || corner > 3)
++				throw gcnew ArgumentException("Invalid video badge");
++			pin_ptr<Byte> first = &pixels[0];
++			m_Rec->badge.Publish(first, width, height, corner);
++		}
+ 		property RecorderStatus Status {
+ 			RecorderStatus get() {
+ 				return _status;
+@@ -326,4 +338,4 @@ namespace ScreenRecorderLib {
+ 		DynamicOptions^ _options;
+ 		Recorder^ _rec;
+ 	};
+-}
+\ No newline at end of file
++}
+diff --git a/ScreenRecorderLibNative/CommonTypes.h b/ScreenRecorderLibNative/CommonTypes.h
+index 5b9dd40..5519c22 100644
+--- a/ScreenRecorderLibNative/CommonTypes.h
++++ b/ScreenRecorderLibNative/CommonTypes.h
+@@ -557,6 +557,7 @@ protected:
+ 	UINT32 m_VideoBitrateControlMode = eAVEncCommonRateControlMode_Quality;
+ 	UINT32 m_EncoderProfile = eAVEncH264VProfile_High;
+ public:
++	bool UseDirectNvenc = false;
+ 	void SetVideoFps(UINT32 fps) { m_VideoFps = fps; }
+ 	void SetVideoBitrate(UINT32 bitrate) { m_VideoBitrate = bitrate; }
+ 	void SetVideoQuality(UINT32 quality) { m_VideoQuality = quality; }
+@@ -646,4 +647,4 @@ public:
+ 			return L".jpg";
+ 		}
+ 	}
+-};
+\ No newline at end of file
++};
+diff --git a/ScreenRecorderLibNative/OutputManager.cpp b/ScreenRecorderLibNative/OutputManager.cpp
+index 408cb90..ff90508 100644
+--- a/ScreenRecorderLibNative/OutputManager.cpp
++++ b/ScreenRecorderLibNative/OutputManager.cpp
+@@ -1,4 +1,5 @@
+ #include "OutputManager.h"
++#include "DirectNvenc.h"
+ #include "screengrab.h"
+ #include <ppltasks.h> 
+ #include <concrt.h>
+@@ -142,7 +143,12 @@ HRESULT OutputManager::FinalizeRecording()
+ 	LOG_INFO("Cleaning up resources");
+ 	LOG_INFO("Finalizing recording");
+ 	HRESULT finalizeResult = S_OK;
++	HRESULT drain = S_OK;
+ 	if (m_SinkWriter) {
++		if (m_nvenc) {
++			drain = m_nvenc->Finish(m_SinkWriter, m_VideoStreamIndex);
++			m_nvenc.reset();
++		}
+ 
+ 		finalizeResult = m_SinkWriter->Finalize();
+ 		if (SUCCEEDED(finalizeResult) && m_FinalizeEvent) {
+@@ -185,7 +191,7 @@ HRESULT OutputManager::FinalizeRecording()
+ 		}
+ 	}
+ 	StopMediaClock();
+-	return finalizeResult;
++	return FAILED(drain) ? drain : finalizeResult;
+ }
+ 
+ HRESULT OutputManager::RenderFrame(_In_ FrameWriteModel &model) {
+@@ -195,7 +201,8 @@ HRESULT OutputManager::RenderFrame(_In_ FrameWriteModel &model) {
+ 	MeasureExecutionTime measure(L"RenderFrame");
+ 	auto recorderMode = GetOutputOptions()->GetRecorderMode();
+ 	if (recorderMode == RecorderModeInternal::Video) {
+-		hr = WriteFrameToVideo(model.StartPos, model.Duration, m_VideoStreamIndex, model.Frame);
++		hr = m_nvenc ? m_nvenc->Write(m_SinkWriter, m_VideoStreamIndex, model.Frame, model.StartPos + model.Duration, model.badge)
++			: WriteFrameToVideo(model.StartPos, model.Duration, m_VideoStreamIndex, model.Frame);
+ 		bool wroteAudioSample = false;
+ 		if (FAILED(hr)) {
+ 			_com_error err(hr);
+@@ -464,6 +471,13 @@ HRESULT OutputManager::InitializeVideoSinkWriter(
+ 		}
+ 	}
+ 
++	if (GetEncoderOptions()->UseDirectNvenc && !m_UseManualNV12Converter && GetEncoderOptions()->GetIsFixedFramerate() &&
++		GetEncoderOptions()->GetIsHardwareEncodingEnabled()) {
++		auto encoder = std::make_shared<DirectNvenc>();
++		if (SUCCEEDED(encoder->Open(m_Device, destWidth, destHeight, GetEncoderOptions()->GetVideoFps(),
++			GetEncoderOptions()->GetVideoBitrate(), pVideoMediaTypeOut))) m_nvenc = std::move(encoder);
++		else { LOG_WARN(L"Direct NVENC unavailable; using Media Foundation"); }
++	}
+ 	//Creates a streaming writer
+ 	CComPtr<IMFMediaSink> pMp4StreamSink = nullptr;
+ 	if (GetEncoderOptions()->GetIsFragmentedMp4Enabled()) {
+@@ -502,7 +516,14 @@ HRESULT OutputManager::InitializeVideoSinkWriter(
+ 	LOG_TRACE("Output video format:")
+ 		LogMediaType(pVideoMediaTypeOut);
+ 
+-	HRESULT hr = pSinkWriter->SetInputMediaType(videoStreamIndex, m_UseManualNV12Converter ? pVideoMediaTypeIntermediate : pVideoMediaTypeIn, nullptr);
++	HRESULT hr = E_FAIL;
++	if (m_nvenc) {
++		RETURN_ON_BAD_HR(pSinkWriter->SetInputMediaType(videoStreamIndex, pVideoMediaTypeOut, nullptr));
++		hr = S_OK;
++	}
++	else {
++		hr = pSinkWriter->SetInputMediaType(videoStreamIndex, m_UseManualNV12Converter ? pVideoMediaTypeIntermediate : pVideoMediaTypeIn, nullptr);
++	}
+ 	if ((FAILED(hr) && !m_UseManualNV12Converter)) {
+ 		m_UseManualNV12Converter = true;
+ 		m_MediaTransform.Release();
+@@ -525,15 +546,23 @@ HRESULT OutputManager::InitializeVideoSinkWriter(
+ 	return S_OK;
+ }
+ 
+-HRESULT OutputManager::WriteFrameToVideo(_In_ INT64 frameStartPos, _In_ INT64 frameDuration, _In_ DWORD streamIndex, _In_ ID3D11Texture2D *pAcquiredDesktopImage)
++HRESULT OutputManager::CopyVideoFrame(FrameWriteModel& model)
+ {
++	if (m_nvenc) return S_OK; // Synchronous submission copies into the registered ring.
+ 	//The encoder works async, so the input frame has to be copied, else it can be overwritten before the encoder uses it. See issue #277.
+ 	CComPtr<ID3D11Texture2D> pFrameCopy;
+ 	D3D11_TEXTURE2D_DESC desc;
+-	pAcquiredDesktopImage->GetDesc(&desc);
+-	m_Device->CreateTexture2D(&desc, nullptr, &pFrameCopy);
+-	m_DeviceContext->CopyResource(pFrameCopy, pAcquiredDesktopImage);
++	model.Frame->GetDesc(&desc);
++	if (model.badge) desc.BindFlags |= D3D11_BIND_RENDER_TARGET;
++	RETURN_ON_BAD_HR(m_Device->CreateTexture2D(&desc, nullptr, &pFrameCopy));
++	m_DeviceContext->CopyResource(pFrameCopy, model.Frame);
++	if (model.badge) model.badge->Draw(pFrameCopy);
++	model.Frame = pFrameCopy;
++	return S_OK;
++}
+ 
++HRESULT OutputManager::WriteFrameToVideo(_In_ INT64 frameStartPos, _In_ INT64 frameDuration, _In_ DWORD streamIndex, _In_ ID3D11Texture2D *pFrameCopy)
++{
+ 	IMFMediaBuffer *pMediaBuffer;
+ 	HRESULT hr = MFCreateDXGISurfaceBuffer(__uuidof(ID3D11Texture2D), pFrameCopy, 0, FALSE, &pMediaBuffer);
+ 	IMF2DBuffer *p2DBuffer;
+@@ -701,4 +730,4 @@ HRESULT OutputManager::WriteAudioSamplesToVideo(_In_ INT64 frameStartPos, _In_ I
+ 	SafeRelease(&pSample);
+ 	SafeRelease(&pBuffer);
+ 	return hr;
+-}
+\ No newline at end of file
++}
+diff --git a/ScreenRecorderLibNative/OutputManager.h b/ScreenRecorderLibNative/OutputManager.h
+index 854f771..20dfc60 100644
+--- a/ScreenRecorderLibNative/OutputManager.h
++++ b/ScreenRecorderLibNative/OutputManager.h
+@@ -1,5 +1,6 @@
+ #pragma once
+ #include "CommonTypes.h"
++#include "VideoBadge.h"
+ #include "Log.h"
+ #include "Util.h"
+ #include "MF.util.h"
+@@ -10,6 +11,7 @@
+ 
+ struct FrameWriteModel
+ {
++	VideoBadge* badge = nullptr;
+ 	//Timestamp of the start of the frame, in 100 nanosecond units.
+ 	INT64 StartPos;
+ 	//Duration of the frame, in 100 nanosecond units.
+@@ -37,6 +39,7 @@ public:
+ 	HRESULT BeginRecording(_In_ IStream *pStream, _In_ SIZE videoOutputFrameSize);
+ 	HRESULT FinalizeRecording();
+ 	HRESULT RenderFrame(_In_ FrameWriteModel &model);
++	HRESULT CopyVideoFrame(FrameWriteModel& model);
+ 	HRESULT WriteFrameToImage(_In_ ID3D11Texture2D *pAcquiredDesktopImage, _In_ std::wstring filePath);
+ 	HRESULT WriteFrameToImage(_In_ ID3D11Texture2D *pAcquiredDesktopImage, _In_ IStream *pStream);
+ 	inline nlohmann::fifo_map<std::wstring, int> GetFrameDelays() { return m_FrameDelays; }
+@@ -49,6 +52,7 @@ public:
+ 	bool isMediaClockRunning();
+ 	bool isMediaClockPaused();
+ private:
++	std::shared_ptr<class DirectNvenc> m_nvenc;
+ 	ID3D11DeviceContext *m_DeviceContext = nullptr;
+ 	ID3D11Device *m_Device = nullptr;
+ 
 diff --git a/ScreenRecorderLibNative/RecordingManager.cpp b/ScreenRecorderLibNative/RecordingManager.cpp
-index 104dedd..2310c14 100644
+index 104dedd..f28d7a4 100644
 --- a/ScreenRecorderLibNative/RecordingManager.cpp
 +++ b/ScreenRecorderLibNative/RecordingManager.cpp
 @@ -13,6 +13,7 @@
@@ -21,11 +236,187 @@ index 104dedd..2310c14 100644
  		return HundredNanosToMillisDouble(nanosRemaining);
  		});
  
+@@ -539,13 +544,16 @@ REC_RESULT RecordingManager::StartRecorderLoop(_In_ const std::vector<RECORDING_
+ 			(std::chrono::steady_clock::now() - previousSnapshotTaken) > GetSnapshotOptions()->GetSnapshotsInterval();
+ 	});
+ 
++	double transformMs = 0, sinkMs = 0, maxSinkMs = 0, maxAcquireOverrun = 0;
++	auto elapsedMs = [](steady_clock::time_point from) { return chrono::duration<double, milli>(steady_clock::now() - from).count(); };
+ 	auto PrepareAndRenderFrame([&](CComPtr<ID3D11Texture2D> pTextureToRender, INT64 duration100Nanos)->HRESULT {
+-		CComPtr<ID3D11Texture2D> processedTexture;
+-		HRESULT renderHr = ProcessTexture(pTextureToRender, &processedTexture, pPtrInfo);
+-		if (renderHr == S_OK) {
+-			pTextureToRender.Release();
+-			pTextureToRender.Attach(processedTexture);
+-			(*pTextureToRender).AddRef();
++		HRESULT renderHr = S_OK;
++		{
++			const auto start = steady_clock::now();
++			CComPtr<ID3D11Texture2D> processedTexture;
++			RETURN_ON_BAD_HR(renderHr = ProcessTexture(pTextureToRender, &processedTexture, pPtrInfo));
++			transformMs += elapsedMs(start);
++			if (renderHr == S_OK) pTextureToRender = processedTexture;
+ 		}
+ 		if (recorderMode == RecorderModeInternal::Video) {
+ 			if (GetSnapshotOptions()->IsSnapshotWithVideoEnabled() && IsTimeToTakeSnapshot()) {
+@@ -566,11 +574,19 @@ REC_RESULT RecordingManager::StartRecorderLoop(_In_ const std::vector<RECORDING_
+ 		}
+ 
+ 		FrameWriteModel model{};
++		if (badge.Active()) model.badge = &badge;
+ 		model.Frame = pTextureToRender;
+ 		model.Duration = duration100Nanos + diff;
+ 		model.StartPos = lastFrameStartPos100Nanos + totalDiff;
+-		model.Audio = audioBytes;
++		model.Audio = std::move(audioBytes);
++		const auto sinkStart = steady_clock::now();
++		if (recorderMode == RecorderModeInternal::Video) {
++			RETURN_ON_BAD_HR(m_EncoderResult = m_OutputManager->CopyVideoFrame(model));
++		}
+ 		RETURN_ON_BAD_HR(renderHr = m_EncoderResult = m_OutputManager->RenderFrame(model));
++		const double sinkTime = elapsedMs(sinkStart);
++		sinkMs += sinkTime;
++		maxSinkMs = max(maxSinkMs, sinkTime);
+ 		frameNr++;
+ 		totalDiff += diff;
+ 		if (RecordingFrameNumberChangedCallback != nullptr && !m_IsDestructing) {
+@@ -704,7 +720,13 @@ REC_RESULT RecordingManager::StartRecorderLoop(_In_ const std::vector<RECORDING_
+ 		}
+ 		CAPTURED_FRAME capturedFrame{};
+ 		// Get new frame
+-		hr = m_CaptureManager->AcquireNextFrame(GetTimeUntilNextFrameMillis(), m_MaxFrameLengthMillis, &capturedFrame);
++		const auto delay = GetTimeUntilNextFrameMillis();
++		const auto acquireStart = steady_clock::now();
++		hr = m_CaptureManager->AcquireNextFrame(delay, m_MaxFrameLengthMillis, &capturedFrame);
++		if (frameNr) {
++			const double overrun = elapsedMs(acquireStart) - delay;
++			maxAcquireOverrun = max(maxAcquireOverrun, overrun);
++		}
+ 
+ 		//If there are any source previews on paused status, the loop exits here. This allows the source previews to continu render.
+ 		if (m_IsPaused) {
+@@ -725,6 +747,9 @@ REC_RESULT RecordingManager::StartRecorderLoop(_In_ const std::vector<RECORDING_
+ 		INT64 timestamp;
+ 		RETURN_ON_BAD_HR(m_OutputManager->GetMediaTimeStamp(&timestamp));
+ 		INT64 durationSinceLastFrame100Nanos = timestamp - lastFrameStartPos100Nanos;
++		if (m_CaptureManager->IsDirectDisplay()) {
++			durationSinceLastFrame100Nanos = FramePacing::DisplayDuration(durationSinceLastFrame100Nanos, videoFrameDuration100Nanos);
++		}
+ 
+ 
+ 
+@@ -745,6 +770,9 @@ REC_RESULT RecordingManager::StartRecorderLoop(_In_ const std::vector<RECORDING_
+ 		}
+ 	}
+ 
++	if (frameNr && m_CaptureManager->IsDirectDisplay()) {
++		LOG_INFO(L"Display ms: transform avg %.2f, submission avg %.2f max %.2f, capture max overrun %.2f", transformMs / frameNr, sinkMs / frameNr, maxSinkMs, maxAcquireOverrun);
++	}
+ 	return CAPTURE_RESULT(hr);
+ }
+ 
+@@ -857,6 +885,13 @@ HRESULT RecordingManager::ProcessTextureTransforms(_In_ ID3D11Texture2D *pTextur
+ 		RETURN_ON_BAD_HR(hr = m_TextureManager->ResizeTexture(pProcessedTexture, videoOutputFrameSize, GetOutputOptions()->GetStretch(), &pResizedFrameCopy, &contentRect));
+ 
+ 		pResizedFrameCopy->GetDesc(&desc);
++		// No letterbox: pass the resized texture straight through.
++		if (m_CaptureManager->IsDirectDisplay() && ppProcessedTexture &&
++			desc.Width == static_cast<UINT>(videoOutputFrameSize.cx) &&
++			desc.Height == static_cast<UINT>(videoOutputFrameSize.cy)) {
++			*ppProcessedTexture = pResizedFrameCopy;
++			return S_OK;
++		}
+ 		desc.Width = videoOutputFrameSize.cx;
+ 		desc.Height = videoOutputFrameSize.cy;
+ 		ID3D11Texture2D *pCanvas;
+@@ -997,6 +1032,12 @@ HRESULT RecordingManager::ProcessTexture(_In_ ID3D11Texture2D *pTexture, _Out_ I
+ 	SIZE videoOutputFrameSize{};
+ 	RECT videoInputFrameRect{};
+ 	RETURN_ON_BAD_HR(hr = InitializeRects(m_CaptureManager->GetOutputSize(), &videoInputFrameRect, &videoOutputFrameSize));
++	if (m_CaptureManager->IsDirectDisplay()) {
++		// The frame is already cropped. Use its actual dimensions if the user just moved the region.
++		D3D11_TEXTURE2D_DESC desc{};
++		pTexture->GetDesc(&desc);
++		videoInputFrameRect = RECT{0, 0, static_cast<LONG>(desc.Width), static_cast<LONG>(desc.Height)};
++	}
+ 	CComPtr<ID3D11Texture2D> processedTexture;
+ 	RETURN_ON_BAD_HR(hr = ProcessTextureTransforms(pTexture, &processedTexture, videoInputFrameRect, videoOutputFrameSize));
+ 
+diff --git a/ScreenRecorderLibNative/RecordingManager.h b/ScreenRecorderLibNative/RecordingManager.h
+index 2533904..6b2366f 100644
+--- a/ScreenRecorderLibNative/RecordingManager.h
++++ b/ScreenRecorderLibNative/RecordingManager.h
+@@ -25,6 +25,7 @@ class RecordingManager
+ {
+ public:
+ 	RecordingManager();
++	VideoBadge badge;
+ 	~RecordingManager();
+ 	CallbackErrorFunction RecordingFailedCallback;
+ 	CallbackCompleteFunction RecordingCompleteCallback;
+@@ -228,4 +229,4 @@ private:
+ 	/// <param name="result">The recording result.</param>
+ 	/// <param name="frameDelays">A map of paths to saved frames with corresponding delay between them. Only used for Slideshow mode.</param>
+ 	void SetRecordingCompleteStatus(_In_ REC_RESULT result, nlohmann::fifo_map<std::wstring, int> frameDelays);
+-};
+\ No newline at end of file
++};
 diff --git a/ScreenRecorderLibNative/ScreenCaptureManager.cpp b/ScreenRecorderLibNative/ScreenCaptureManager.cpp
-index d9a8072..35302e3 100644
+index d9a8072..a771608 100644
 --- a/ScreenRecorderLibNative/ScreenCaptureManager.cpp
 +++ b/ScreenRecorderLibNative/ScreenCaptureManager.cpp
-@@ -543,15 +543,8 @@ UINT ScreenCaptureManager::GetUpdatedOverlayCount()
+@@ -3,6 +3,7 @@
+ #include "ScreenCaptureManager.h"
+ #include "DesktopDuplicationCapture.h"
+ #include "WindowsGraphicsCapture.h"
++#include "DisplayCapture.h"
+ #include "CameraCapture.h"
+ #include "VideoReader.h"
+ #include "ImageReader.h"
+@@ -84,6 +85,21 @@ HRESULT ScreenCaptureManager::StartCapture(_In_ const std::vector<RECORDING_SOUR
+ 	m_IsInitialFrameWriteComplete = false;
+ 
+ 	HRESULT hr = E_FAIL;
++	if (m_OutputOptions->GetRecorderMode() == RecorderModeInternal::Video &&
++		m_EncoderOptions->GetIsFixedFramerate() && overlays.empty() &&
++		!m_MouseOptions->IsMouseClicksDetected() && m_OutputOptions->GetSourceRectangle() &&
++		!sources.empty() && std::all_of(sources.begin(), sources.end(), [](const RECORDING_SOURCE* s) {
++			return s->Type == RecordingSourceType::Display &&
++				s->SourceApi == RecordingSourceApi::WindowsGraphicsCapture &&
++				s->Position && !s->OutputSize && !s->IsVideoFramePreviewEnabled.value_or(false);
++		})) {
++		m_direct = std::make_unique<DisplayCapture>(m_Device, m_DeviceContext,
++			m_OutputOptions->GetStretch() == TextureStretchMode::Uniform ? m_OutputOptions->GetFrameSize().value_or(SIZE{}) : SIZE{},
++			m_EncoderOptions->UseDirectNvenc);
++		RETURN_ON_BAD_HR(m_direct->Initialize(sources, m_OutputRect));
++		m_IsCapturing = true;
++		return S_OK;
++	}
+ 	std::vector<RECORDING_SOURCE_DATA *> createdOutputs{};
+ 	RETURN_ON_BAD_HR(hr = CreateSharedSurf(sources, &createdOutputs, &m_OutputRect, &m_SharedSurf, &m_KeyMutex));
+ 	RETURN_ON_BAD_HR(hr = InitializeRecordingSources(createdOutputs, hErrorEvent));
+@@ -219,6 +235,7 @@ HRESULT ScreenCaptureManager::StopCapture()
+ 		return E_FAIL;
+ 	}
+ 	HRESULT hr = WaitForThreadTermination();
++	m_direct.reset();
+ 	m_IsCapturing = false;
+ 	return hr;
+ }
+@@ -242,6 +259,12 @@ HRESULT ScreenCaptureManager::CopyCurrentFrame(_Out_ CAPTURED_FRAME *pFrame)
+ 
+ HRESULT ScreenCaptureManager::AcquireNextFrame(_In_  double timeUntilNextFrame, _In_ double maxFrameLength, _Out_ CAPTURED_FRAME *pFrame)
+ {
++	if (m_direct) {
++		try {
++			return m_direct->Read(timeUntilNextFrame, m_OutputOptions->GetSourceRectangle().value_or(m_OutputRect), m_FrameCopy, pFrame);
++		}
++		catch (winrt::hresult_error const& error) { return error.code(); }
++	}
+ 	HRESULT hr;
+ 	auto  start = std::chrono::steady_clock::now();
+ 	bool haveNewFrame = false;
+@@ -543,15 +566,8 @@ UINT ScreenCaptureManager::GetUpdatedOverlayCount()
  
  void ScreenCaptureManager::InvalidateCaptureSources()
  {
@@ -43,19 +434,238 @@ index d9a8072..35302e3 100644
  }
  std::vector<CAPTURE_RESULT *> ScreenCaptureManager::GetCaptureResults()
  {
-@@ -1399,4 +1392,4 @@ void ProcessCaptureHRESULT(_In_ HRESULT hr, _Inout_ CAPTURE_RESULT *pResult, _In
+@@ -1399,4 +1415,4 @@ void ProcessCaptureHRESULT(_In_ HRESULT hr, _Inout_ CAPTURE_RESULT *pResult, _In
  			pResult->Error = L"Unexpected error, aborting capture";
  			break;
  	}
 -}
 \ No newline at end of file
 +}
+diff --git a/ScreenRecorderLibNative/ScreenCaptureManager.h b/ScreenRecorderLibNative/ScreenCaptureManager.h
+index 063b63b..ed5ca5a 100644
+--- a/ScreenRecorderLibNative/ScreenCaptureManager.h
++++ b/ScreenRecorderLibNative/ScreenCaptureManager.h
+@@ -9,6 +9,7 @@
+ 
+ void ProcessCaptureHRESULT(_In_ HRESULT hr, _Inout_ CAPTURE_RESULT *pResult, _In_opt_ ID3D11Device *pDevice);
+ 
++class DisplayCapture;
+ class ScreenCaptureManager
+ {
+ public:
+@@ -33,6 +34,7 @@ public:
+ 	virtual bool IsInitialFrameWriteComplete();
+ 	virtual bool IsInitialOverlayWriteComplete();
+ 	virtual bool IsCapturing() { return m_IsCapturing; }
++	bool IsDirectDisplay() const { return m_direct != nullptr; }
+ 	virtual UINT GetUpdatedSourceCount();
+ 	virtual UINT GetUpdatedOverlayCount();
+ 	virtual void InvalidateCaptureSources();
+@@ -63,6 +65,7 @@ private:
+ 	std::shared_ptr<MOUSE_OPTIONS> m_MouseOptions;
+ 	std::unique_ptr<TextureManager> m_TextureManager;
+ 	CComPtr<ID3D11Texture2D> m_FrameCopy;
++	std::unique_ptr<DisplayCapture> m_direct;
+ 
+ 	std::vector<CAPTURE_THREAD *> m_CaptureThreads;
+ 	std::vector<OVERLAY_THREAD *> m_OverlayThreads;
+@@ -73,4 +76,4 @@ private:
+ 	RECT GetSourceRect(_In_ SIZE canvasSize, _In_ RECORDING_SOURCE_DATA *pSource);
+ 	RECT GetOverlayRect(_In_ SIZE canvasSize, _In_ SIZE overlayTextureSize, _In_ RECORDING_OVERLAY *pOverlay);
+ 	HRESULT ScreenCaptureManager::InitializeRecordingSources(_In_ const std::vector<RECORDING_SOURCE_DATA *> &recordingSources, _In_opt_  HANDLE hErrorEvent);
+-};
+\ No newline at end of file
++};
+diff --git a/ScreenRecorderLibNative/TextureManager.cpp b/ScreenRecorderLibNative/TextureManager.cpp
+index 10f526f..708a14e 100644
+--- a/ScreenRecorderLibNative/TextureManager.cpp
++++ b/ScreenRecorderLibNative/TextureManager.cpp
+@@ -22,7 +22,7 @@ TextureManager::~TextureManager()
+ 	CleanRefs();
+ }
+ 
+-HRESULT TextureManager::Initialize(_In_ ID3D11DeviceContext *pDeviceContext, _In_ ID3D11Device *pDevice)
++HRESULT TextureManager::Initialize(_In_ ID3D11DeviceContext *pDeviceContext, _In_ ID3D11Device *pDevice, bool premultiplied)
+ {
+ 	m_Device = pDevice;
+ 	m_DeviceContext = pDeviceContext;
+@@ -45,15 +45,15 @@ HRESULT TextureManager::Initialize(_In_ ID3D11DeviceContext *pDeviceContext, _In
+ 	RETURN_ON_BAD_HR(hr);
+ 
+ 	// Create the blend state
+-	D3D11_BLEND_DESC BlendStateDesc;
++	D3D11_BLEND_DESC BlendStateDesc{};
+ 	BlendStateDesc.AlphaToCoverageEnable = FALSE;
+ 	BlendStateDesc.IndependentBlendEnable = FALSE;
+ 	BlendStateDesc.RenderTarget[0].BlendEnable = TRUE;
+-	BlendStateDesc.RenderTarget[0].SrcBlend = D3D11_BLEND_SRC_ALPHA;
++	BlendStateDesc.RenderTarget[0].SrcBlend = premultiplied ? D3D11_BLEND_ONE : D3D11_BLEND_SRC_ALPHA;
+ 	BlendStateDesc.RenderTarget[0].DestBlend = D3D11_BLEND_INV_SRC_ALPHA;
+ 	BlendStateDesc.RenderTarget[0].BlendOp = D3D11_BLEND_OP_ADD;
+ 	BlendStateDesc.RenderTarget[0].SrcBlendAlpha = D3D11_BLEND_ONE;
+-	BlendStateDesc.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_ZERO;
++	BlendStateDesc.RenderTarget[0].DestBlendAlpha = premultiplied ? D3D11_BLEND_INV_SRC_ALPHA : D3D11_BLEND_ZERO;
+ 	BlendStateDesc.RenderTarget[0].BlendOpAlpha = D3D11_BLEND_OP_ADD;
+ 	BlendStateDesc.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
+ 	hr = m_Device->CreateBlendState(&BlendStateDesc, &m_BlendState);
+@@ -133,8 +133,8 @@ HRESULT TextureManager::ResizeTexture(_In_ ID3D11Texture2D *pOrgTexture, _In_  S
+ 	InitializeDesc(resizedWidth, resizedHeight, &targetDesc);
+ 	ID3D11Texture2D *pResizedFrame = nullptr;
+ 	RETURN_ON_BAD_HR(GetOrCreateTexture(targetDesc, &pResizedFrame));
++	pResizedFrame->AddRef();
+ 	*ppResizedTexture = pResizedFrame;
+-	(*ppResizedTexture)->AddRef();
+ 	// Save current view port so we can restore later
+ 	D3D11_VIEWPORT VP;
+ 	UINT numViewports = 1;
+@@ -180,16 +180,16 @@ HRESULT TextureManager::ResizeTexture(_In_ ID3D11Texture2D *pOrgTexture, _In_  S
+ 	RtlZeroMemory(&InitData, sizeof(InitData));
+ 	InitData.pSysMem = Vertices;
+ 
+-	ID3D11Buffer *VertexBuffer = nullptr;
+-
+-	// Create vertex buffer
+-	hr = m_Device->CreateBuffer(&BufferDesc, &InitData, &VertexBuffer);
+-	if (FAILED(hr))
+-	{
+-		srcSRV->Release();
+-		srcSRV = nullptr;
+-		return S_FALSE;
++	// All resizes draw the same full-screen quad. Avoid a driver allocation per frame.
++	if (!m_resizeVertices) {
++		hr = m_Device->CreateBuffer(&BufferDesc, &InitData, &m_resizeVertices);
++		if (FAILED(hr)) {
++			srcSRV->Release();
++			RTV->Release();
++			return hr;
++		}
+ 	}
++	ID3D11Buffer *VertexBuffer = m_resizeVertices;
+ 	m_DeviceContext->IASetVertexBuffers(0, 1, &VertexBuffer, &Stride, &Offset);
+ 
+ 	// Draw textured quad onto render target
+@@ -202,9 +202,6 @@ HRESULT TextureManager::ResizeTexture(_In_ ID3D11Texture2D *pOrgTexture, _In_  S
+ 	ID3D11ShaderResourceView *null[] = { nullptr, nullptr };
+ 	m_DeviceContext->PSSetShaderResources(0, 1, null);
+ 	// Clean up
+-	VertexBuffer->Release();
+-	VertexBuffer = nullptr;
+-
+ 	srcSRV->Release();
+ 	srcSRV = nullptr;
+ 
+@@ -339,6 +336,7 @@ HRESULT TextureManager::RotateTexture(_In_ ID3D11Texture2D *pOrgTexture, _In_ DX
+ 
+ HRESULT TextureManager::DrawTexture(_Inout_ ID3D11Texture2D *pCanvasTexture, _In_ ID3D11Texture2D *pTexture, _In_ RECT rect)
+ {
++	m_DeviceContext->IASetInputLayout(m_InputLayout);
+ 	HRESULT hr = S_FALSE;
+ 	D3D11_TEXTURE2D_DESC desktopDesc = {};
+ 	pCanvasTexture->GetDesc(&desktopDesc);
+@@ -391,20 +389,21 @@ HRESULT TextureManager::DrawTexture(_Inout_ ID3D11Texture2D *pCanvasTexture, _In
+ 	initData.pSysMem = Vertices;
+ 
+ 	// Create vertex buffer
+-	ID3D11Buffer *VertexBuffer;
+-	hr = m_Device->CreateBuffer(&bufferDesc, &initData, &VertexBuffer);
+-	if (FAILED(hr))
+-	{
+-		_com_error err(hr);
+-		LOG_ERROR(L"Failed to create overlay vertex buffer: %ls", err.ErrorMessage());
+-		return hr;
++	if (!m_resizeVertices) {
++		hr = m_Device->CreateBuffer(&bufferDesc, &initData, &m_resizeVertices);
++		if (FAILED(hr)) {
++			srcSRV->Release();
++			return hr;
++		}
+ 	}
++	ID3D11Buffer *VertexBuffer = m_resizeVertices;
+ 	ID3D11RenderTargetView *RTV;
+ 	// Create a render target view
+ 	hr = m_Device->CreateRenderTargetView(pCanvasTexture, nullptr, &RTV);
+ 	if (FAILED(hr))
+ 	{
+ 		_com_error err(hr);
++		srcSRV->Release();
+ 		LOG_ERROR(L"Failed to create render target view: %ls", err.ErrorMessage());
+ 		return hr;
+ 	}
+@@ -430,9 +429,6 @@ HRESULT TextureManager::DrawTexture(_Inout_ ID3D11Texture2D *pCanvasTexture, _In
+ 	m_DeviceContext->PSSetShaderResources(0, 1, nullShader);
+ 
+ 	// Clean up
+-	VertexBuffer->Release();
+-	VertexBuffer = nullptr;
+-
+ 	srcSRV->Release();
+ 	srcSRV = nullptr;
+ 
+@@ -738,6 +734,7 @@ HRESULT TextureManager::BlankTexture(_Inout_ ID3D11Texture2D *pTexture, _In_ REC
+ //
+ void TextureManager::CleanRefs()
+ {
++	m_resizeVertices.Release();
+ 	if (m_VertexShader)
+ 	{
+ 		m_VertexShader->Release();
+diff --git a/ScreenRecorderLibNative/TextureManager.h b/ScreenRecorderLibNative/TextureManager.h
+index f53db72..e892968 100644
+--- a/ScreenRecorderLibNative/TextureManager.h
++++ b/ScreenRecorderLibNative/TextureManager.h
+@@ -3,6 +3,7 @@
+ #include "CommonTypes.h"
+ #include "DX.util.h"
+ #include <unordered_map>
++#include <atlbase.h>
+ 
+ using namespace std;
+ 
+@@ -11,7 +12,7 @@ class TextureManager
+ public:
+ 	TextureManager();
+ 	~TextureManager();
+-	HRESULT Initialize(_In_ ID3D11DeviceContext *pDeviceContext, _In_ ID3D11Device *Device);
++	HRESULT Initialize(_In_ ID3D11DeviceContext *pDeviceContext, _In_ ID3D11Device *Device, bool premultiplied = false);
+ 	HRESULT ResizeTexture(_In_ ID3D11Texture2D *pOrgTexture, _In_  SIZE targetSize, _In_ TextureStretchMode stretch, _Outptr_ ID3D11Texture2D **ppResizedTexture, _Out_opt_ RECT *pContentRect = nullptr);
+ 	HRESULT RotateTexture(_In_ ID3D11Texture2D *pOrgTexture, _In_ DXGI_MODE_ROTATION rotation, _Outptr_ ID3D11Texture2D **ppRotatedTexture);
+ 	HRESULT DrawTexture(_Inout_ ID3D11Texture2D *pCanvasTexture, _In_ ID3D11Texture2D *pTexture, _In_ RECT rect);
+@@ -46,6 +47,7 @@ private:
+ 	ID3D11VertexShader *m_VertexShader;
+ 	ID3D11PixelShader *m_PixelShader;
+ 	ID3D11InputLayout *m_InputLayout;
++	CComPtr<ID3D11Buffer> m_resizeVertices;
+ 
+ 
+ 	struct TextureDescHasher {
 diff --git a/ScreenRecorderLibNative/WindowsGraphicsCapture.cpp b/ScreenRecorderLibNative/WindowsGraphicsCapture.cpp
-index ae8dd46..0c11445 100644
+index ae8dd46..7d4756a 100644
 --- a/ScreenRecorderLibNative/WindowsGraphicsCapture.cpp
 +++ b/ScreenRecorderLibNative/WindowsGraphicsCapture.cpp
-@@ -220,6 +220,13 @@ HRESULT WindowsGraphicsCapture::StartCapture(_In_ RECORDING_SOURCE_BASE &recordi
- 			m_framePool = winrt::Direct3D11CaptureFramePool::CreateFreeThreaded(direct3DDevice, winrt::DirectXPixelFormat::B8G8R8A8UIntNormalized, 2, m_CaptureItem.Size());
+@@ -1,4 +1,5 @@
+ #include "WindowsGraphicsCapture.h"
++#include "FramePacing.h"
+ #include "Util.h"
+ #include <dwmapi.h>
+ #include "Cleanup.h"
+@@ -48,6 +49,11 @@ WindowsGraphicsCapture::WindowsGraphicsCapture() :
+ 
+ WindowsGraphicsCapture::~WindowsGraphicsCapture()
+ {
++	if (m_pollLatest) {
++		LOG_INFO(L"WGC buffers %d, age threshold %lld ms", DisplayPoolSize, 50 + m_extraAge / 10000);
++		LOG_INFO(L"WGC early resize: %u frames", m_scaledFrames);
++		LOG_INFO(L"WGC pool: %u increasing timestamps, %u skipped, longest source interval %.2f ms", delivered, discarded, longestGap / 10000.0);
++	}
+ 	StopCapture();
+ 	SafeRelease(&m_CurrentData.Frame);
+ 	CloseHandle(m_NewFrameEvent);
+@@ -217,15 +223,22 @@ HRESULT WindowsGraphicsCapture::StartCapture(_In_ RECORDING_SOURCE_BASE &recordi
+ 			// the frame pool was created on. This also means that the creating thread
+ 			// must have a DispatcherQueue. If you use this method, it's best not to do
+ 			// it on the UI thread. 
+-			m_framePool = winrt::Direct3D11CaptureFramePool::CreateFreeThreaded(direct3DDevice, winrt::DirectXPixelFormat::B8G8R8A8UIntNormalized, 2, m_CaptureItem.Size());
++			m_framePool = winrt::Direct3D11CaptureFramePool::CreateFreeThreaded(direct3DDevice, winrt::DirectXPixelFormat::B8G8R8A8UIntNormalized, m_pollLatest ? DisplayPoolSize : 2, m_CaptureItem.Size());
  
  			m_session = m_framePool.CreateCaptureSession(m_CaptureItem);
 +			if (auto timing = m_session.try_as<winrt::IGraphicsCaptureSession5>()) {
@@ -68,10 +678,177 @@ index ae8dd46..0c11445 100644
  
  			if (IsGraphicsCaptureIsBorderRequiredPropertyAvailable()) {
  				m_session.IsBorderRequired(recordingSource.IsBorderRequired.value_or(true));
-@@ -578,4 +585,4 @@ HRESULT WindowsGraphicsCapture::GetNextFrame(_In_ DWORD timeoutMillis, _Inout_ G
+ 			}
+ 
+-			m_framePool.FrameArrived({ this, &WindowsGraphicsCapture::OnFrameArrived });
++			if (!m_pollLatest) m_framePool.FrameArrived({ this, &WindowsGraphicsCapture::OnFrameArrived });
+ 
+ 			WINRT_ASSERT(m_session != nullptr);
+ 			if (IsGraphicsCaptureCursorCapturePropertyAvailable()) {
+@@ -403,7 +416,7 @@ HRESULT WindowsGraphicsCapture::RecreateFramePool(_Inout_ GRAPHICS_FRAME_DATA *p
+ 			newFramePoolSize.Width += 100;
+ 			newFramePoolSize.Height += 100;
+ 		}
+-		m_framePool.Recreate(direct3DDevice, winrt::DirectXPixelFormat::B8G8R8A8UIntNormalized, 1, newFramePoolSize);
++		m_framePool.Recreate(direct3DDevice, winrt::DirectXPixelFormat::B8G8R8A8UIntNormalized, m_pollLatest ? DisplayPoolSize : 1, newFramePoolSize);
+ 		LOG_TRACE(L"Recreated WGC Frame Pool size [%d,%d]", newFramePoolSize.Width, newFramePoolSize.Height);
+ 	}
+ 	catch (winrt::hresult_error const &ex)
+@@ -489,11 +502,20 @@ void WindowsGraphicsCapture::OnFrameArrived(winrt::Direct3D11CaptureFramePool co
+ 	}
+ }
+ 
++void WindowsGraphicsCapture::TrackFrame(winrt::Direct3D11CaptureFrame const& frame)
++{
++	const auto time = frame.SystemRelativeTime().count();
++	if (time <= lastSourceTime) return;
++	if (lastSourceTime) longestGap = max(longestGap, time - lastSourceTime);
++	lastSourceTime = time;
++	++delivered;
++}
++
+ HRESULT WindowsGraphicsCapture::GetNextFrame(_In_ DWORD timeoutMillis, _Inout_ GRAPHICS_FRAME_DATA *pData)
+ {
+ 	HRESULT hr = E_FAIL;
+ 	DWORD result = WAIT_OBJECT_0;
+-	if (pData->Timestamp.QuadPart >= m_LastSampleReceivedTimeStamp.QuadPart) {
++	if (!m_pollLatest && pData->Timestamp.QuadPart >= m_LastSampleReceivedTimeStamp.QuadPart) {
+ 		result = WaitForSingleObject(m_NewFrameEvent, timeoutMillis);
+ 	}
+ 	if (result == WAIT_OBJECT_0) {
+@@ -501,6 +523,20 @@ HRESULT WindowsGraphicsCapture::GetNextFrame(_In_ DWORD timeoutMillis, _Inout_ G
+ 		try
+ 		{
+ 			frame = m_framePool.TryGetNextFrame();
++			if (m_pollLatest && frame) TrackFrame(frame);
++			// Preserve bursts for the next tick. Discard stale samples after a pause or stall.
++			LARGE_INTEGER now{};
++			if (m_pollLatest) QueryPerformanceCounter(&now);
++			for (int i = 1; m_pollLatest && frame && i < DisplayPoolSize; ++i) {
++				const auto clockTime = static_cast<INT64>(now.QuadPart * 1.0e7 / m_QPCFrequency.QuadPart);
++				if (!FramePacing::IsStale(clockTime - m_extraAge, lastSourceTime)) break;
++				auto newer = m_framePool.TryGetNextFrame();
++				if (!newer) break;
++				TrackFrame(newer);
++				++discarded;
++				frame.Close();
++				frame = std::move(newer);
++			}
+ 		}
+ 		catch (winrt::hresult_error const &ex)
+ 		{
+@@ -510,10 +546,52 @@ HRESULT WindowsGraphicsCapture::GetNextFrame(_In_ DWORD timeoutMillis, _Inout_ G
+ 		}
+ 		if (frame) {
+ 			MeasureExecutionTime measureGetFrame(L"WindowsGraphicsManager::GetNextFrame");
++			// Sample the pool surface while the frame is open. Retain only the
++			// output-sized render target, including when a tick repeats.
++			const auto content = frame.ContentSize();
++			if (m_pollLatest && m_target.cx > 0 && !m_scaleFailed &&
++				content.Width == m_CaptureItem.Size().Width && content.Height == m_CaptureItem.Size().Height &&
++				content.Width * m_target.cy == content.Height * m_target.cx && content.Width > m_target.cx) {
++				auto input = Graphics::Capture::Util::GetDXGIInterfaceFromObject<ID3D11Texture2D>(frame.Surface());
++				D3D11_TEXTURE2D_DESC source{};
++				input->GetDesc(&source);
++				if (source.Width == UINT(content.Width) && source.Height == UINT(content.Height)) {
++					CComPtr<ID3D11Texture2D> scaled;
++					HRESULT resize = (source.BindFlags & D3D11_BIND_SHADER_RESOURCE)
++						? m_TextureManager->ResizeTexture(input.get(), m_target, TextureStretchMode::Uniform, &scaled)
++						: DXGI_ERROR_UNSUPPORTED;
++					if (resize == S_OK && scaled) {
++						if (!m_scaledFrames++) {
++							LOG_INFO(L"WGC early resize: %dx%d -> %dx%d", content.Width, content.Height, m_target.cx, m_target.cy);
++						}
++						SafeRelease(&pData->Frame);
++						pData->Frame = scaled.Detach();
++						pData->ContentSize = {content.Width, content.Height};
++						m_scaled = m_HaveDeliveredFirstFrame = true;
++						QueryPerformanceCounter(&pData->Timestamp);
++						frame.Close();
++						return S_OK;
++					}
++					LOG_WARN(L"WGC early resize unavailable: 0x%08x", resize);
++					m_scaleFailed = true;
++				}
++			}
++			if (m_scaled) {
++				m_scaled = false;
++				pData->ContentSize = {};
++			}
+ 			if (frame.ContentSize().Width != pData->ContentSize.cx
+ 					|| frame.ContentSize().Height != pData->ContentSize.cy) {
+ 
+-				RETURN_ON_BAD_HR(hr = RecreateFramePool(pData, frame.ContentSize()));
++				const auto size = frame.ContentSize();
++				if (m_pollLatest && !m_HaveDeliveredFirstFrame &&
++					size.Width == m_CaptureItem.Size().Width && size.Height == m_CaptureItem.Size().Height) {
++					// The initial monitor pool is already the right size; keep its queued frames.
++					pData->ContentSize = { size.Width, size.Height };
++				}
++				else {
++					RETURN_ON_BAD_HR(hr = RecreateFramePool(pData, size));
++				}
+ 
+ 				/*
+ 				* If the recording is started on a minimized window, we will have guesstimated a size for it when starting the recording.
+@@ -525,6 +603,12 @@ HRESULT WindowsGraphicsCapture::GetNextFrame(_In_ DWORD timeoutMillis, _Inout_ G
+ 				D3D11_TEXTURE2D_DESC newFrameDesc;
+ 				surfaceTexture->GetDesc(&newFrameDesc);
+ 				newFrameDesc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
++				if (m_pollLatest) {
++					// Video processor input views require render-target or decoder binding.
++					// This private texture does not share the frame pool's keyed mutex.
++					newFrameDesc.BindFlags |= D3D11_BIND_RENDER_TARGET;
++					newFrameDesc.MiscFlags = 0;
++				}
+ 				newFrameDesc.Width = newFrameSize.Width;
+ 				newFrameDesc.Height = newFrameSize.Height;
+ 				SafeRelease(&pData->Frame);
+@@ -578,4 +662,4 @@ HRESULT WindowsGraphicsCapture::GetNextFrame(_In_ DWORD timeoutMillis, _Inout_ G
  		hr = HRESULT_FROM_WIN32(dwErr);
  	}
  	return hr;
 -}
 \ No newline at end of file
 +}
+diff --git a/ScreenRecorderLibNative/WindowsGraphicsCapture.h b/ScreenRecorderLibNative/WindowsGraphicsCapture.h
+index 819c862..64033e6 100644
+--- a/ScreenRecorderLibNative/WindowsGraphicsCapture.h
++++ b/ScreenRecorderLibNative/WindowsGraphicsCapture.h
+@@ -9,6 +9,13 @@ class WindowsGraphicsCapture : public CaptureBase
+ {
+ public:
+ 	WindowsGraphicsCapture();
++	void PollLatest(bool directNvenc) {
++		m_pollLatest = true;
++		DisplayPoolSize = directNvenc ? 6 : 4;
++		m_extraAge = directNvenc ? 250000 : 0;
++	}
++	void SetDisplayTarget(SIZE target) { m_target = target; }
++	bool IsScaled() const { return m_scaled; }
+ 	virtual ~WindowsGraphicsCapture();
+ 	virtual HRESULT Initialize(_In_ ID3D11DeviceContext *pDeviceContext, _In_ ID3D11Device *pDevice) override;
+ 	virtual HRESULT AcquireNextFrame(_In_ DWORD timeoutMillis, _Outptr_opt_ ID3D11Texture2D **ppFrame) override;
+@@ -20,6 +27,15 @@ public:
+ 	virtual inline std::wstring Name() override { return L"WindowsGraphicsCapture"; };
+ 
+ private:
++	bool m_pollLatest = false;
++	INT64 m_extraAge = 0;
++	SIZE m_target{};
++	bool m_scaled = false, m_scaleFailed = false;
++	unsigned m_scaledFrames = 0;
++	int DisplayPoolSize = 4;
++	INT64 lastSourceTime = 0, longestGap = 0;
++	unsigned delivered = 0, discarded = 0;
++	void TrackFrame(winrt::Windows::Graphics::Capture::Direct3D11CaptureFrame const& frame);
+ 	void OnFrameArrived(winrt::Windows::Graphics::Capture::Direct3D11CaptureFramePool const &sender, winrt::Windows::Foundation::IInspectable const &args);
+ 	HRESULT GetNextFrame(_In_ DWORD timeoutMillis, _Inout_ GRAPHICS_FRAME_DATA *pData);
+ 	HRESULT GetCaptureItem(_In_ RECORDING_SOURCE_BASE &recordingSource, _Out_ winrt::Windows::Graphics::Capture::GraphicsCaptureItem *item);
+@@ -45,4 +61,4 @@ private:
+ 	LARGE_INTEGER m_LastSampleReceivedTimeStamp;
+ 	LARGE_INTEGER m_LastCaptureSessionRestart;
+ 
+-};
+\ No newline at end of file
++};

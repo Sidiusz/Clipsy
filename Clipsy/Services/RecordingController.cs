@@ -788,18 +788,18 @@ public sealed class RecordingController
 
     // Off the UI thread. Across volumes File.Move copies straight into dest, so a kill mid-copy
     // would leave a truncated file under the final name: copy to a temporary name, then rename.
-    private static Task MoveAsync(string src, string dest) => Task.Run(() =>
+    private static Task MoveAsync(string src, string dest) => Task.Run(async () =>
     {
         if (string.Equals(Path.GetPathRoot(Path.GetFullPath(src)), Path.GetPathRoot(Path.GetFullPath(dest)), StringComparison.OrdinalIgnoreCase))
         {
-            File.Move(src, dest, overwrite: true);
+            await RecordingFile.FinalizeAsync(src, dest);
             return;
         }
         var partial = FFmpegService.PartialPath(dest);
         try
         {
             File.Copy(src, partial, overwrite: true);
-            File.Move(partial, dest, overwrite: true);
+            await RecordingFile.FinalizeAsync(partial, dest);
         }
         catch
         {
@@ -822,6 +822,7 @@ public sealed class RecordingController
             var folder = SettingsService.Instance.GetEffectiveVideoFolder();
             var dest = SaveDialogService.UniquePath(folder, "Clipsy", "mp4");
             await MoveAsync(tempPath, dest);
+            Diagnostics.Log($"Recording rescued: {dest}");
             NotificationService.VideoKeptAfterFailure(dest);
         }
         catch (Exception ex)

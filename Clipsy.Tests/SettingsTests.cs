@@ -14,6 +14,178 @@ public sealed class SettingsTests : IDisposable
     }
 
     [Fact]
+    public void DebugUnlockStaysInDraftUntilSavedAndResetsToHidden()
+    {
+        var service = new SettingsService(_dir);
+        var initial = service.Settings.Clone();
+        var draft = initial.Clone();
+        draft.DebugUnlocked = true;
+        Assert.False(service.Settings.DebugUnlocked);
+        var merged = service.Settings.Clone();
+        merged.ApplyChanges(initial, draft);
+        Assert.True(service.Replace(merged));
+        var reopened = new SettingsService(_dir);
+        Assert.True(reopened.Settings.DebugUnlocked);
+        Assert.True(reopened.ResetToDefaults());
+        Assert.False(new SettingsService(_dir).Settings.DebugUnlocked);
+    }
+
+    [Fact]
+    public void InputDisplayDefaultsAndLimitsPersist()
+    {
+        var service = new SettingsService(_dir);
+        var o = service.Settings.InputDisplay;
+        Assert.False(o.Enabled);
+        Assert.Equal(8, o.History);
+        Assert.Equal(90, o.Opacity);
+        Assert.Equal(1.5, o.Duration);
+        service.Settings.InputDisplay = o with { Enabled = true, History = 20, Scale = 250 };
+        Assert.True(service.Save());
+        Assert.Equal(o with { Enabled = true, History = 16, Scale = 200 }, new SettingsService(_dir).Settings.InputDisplay);
+    }
+
+    [Fact]
+    public void LegacyCompactStyleFallsBackToDarkAndKeepsScaleAndPosition()
+    {
+        var options = new InputOptions(Style: 2, Scale: 85, Corner: 3);
+        Assert.Equal(options with { Style = 0 }, options.Normalized());
+    }
+
+    [Fact]
+    public void MouseBadgeStaysFixedAsReadingsChange()
+    {
+        foreach (int scale in new[] { 50, 100, 200 })
+        {
+            var options = new InputOptions(Scale: scale);
+            var history = new InputHistory(options);
+            var idle = InputPainter.Draw(options, history.Snapshot(0, 50));
+            foreach (int delta in new[] { 1, -10, 999, -123456 })
+            {
+                history.Move(delta, -delta);
+                var image = InputPainter.Draw(options, history.Snapshot(50, 50));
+                Assert.Equal(idle.Width, image.Width);
+                Assert.Equal(idle.Height, image.Height);
+                Assert.False(idle.Pixels.SequenceEqual(image.Pixels));
+            }
+        }
+    }
+
+    [Fact]
+    public void MouseArrowDistinguishesAnglesWithinOneSector()
+    {
+        var options = new InputOptions(Delta: false, Speed: false);
+        var history = new InputHistory(options);
+        byte[] Render(int dx, int dy)
+        {
+            history.Move(dx, dy);
+            var rows = history.Snapshot(50, 50);
+            Assert.Empty(Assert.Single(rows).Text);
+            return InputPainter.Draw(options, rows).Pixels;
+        }
+        var right = Render(10, 0);
+        var down = Render(10, 2);
+        Assert.False(right.SequenceEqual(down));
+        Assert.False(down.SequenceEqual(Render(10, -2)));
+        Assert.False(right.SequenceEqual(Render(0, 0)));
+        Assert.True(right.SequenceEqual(Render(25, 0)));
+    }
+
+    [Fact]
+    public void MouseButtonsShowInHistoryAndLightUpOnlyWhileHeld()
+    {
+        var history = new InputHistory(new());
+        for (int i = 0; i < 5; i++) history.Key(256 + i, $"Mouse {i + 1}", true, 0);
+        var rows = history.Snapshot(50, 50);
+        Assert.Equal(6, rows.Length);
+        Assert.Equal(31, rows[^1].Mouse?.Buttons);
+        for (int i = 0; i < 5; i++) history.Key(256 + i, "", false, 60);
+        Assert.Equal(0, history.Snapshot(100, 50)[^1].Mouse?.Buttons);
+        Assert.Single(history.Snapshot(1560, 50));
+    }
+
+    [Fact]
+    public void InputDisplayCombinesModifiersIgnoresRepeatAndExpiresAfterRelease()
+    {
+        var o = new InputOptions();
+        var history = new InputHistory(o);
+        history.Key(17, "Ctrl", true, 0);
+        history.Key(67, "C", true, 10);
+        history.Key(67, "C", true, 500);
+        history.Move(3, -4);
+        var rows = history.Snapshot(3000, 50);
+        Assert.Equal(2, rows.Length);
+        Assert.Equal("Ctrl + C", rows[0].Text);
+        Assert.NotNull(rows[0].HoldTime);
+        Assert.True(rows[0].Active);
+        Assert.Equal(100d, rows[1].Mouse?.Speed);
+        Assert.NotEmpty(InputPainter.Draw(o, rows).Pixels);
+        history.Key(67, "", false, 3100);
+        history.Key(17, "", false, 3200);
+        Assert.False(history.Snapshot(4599, 50)[0].Active);
+        Assert.Single(history.Snapshot(4600, 50));
+    }
+
+    [Fact]
+    public void HeldKeyKeepsItsOwnBlockWithATransparentGapBeforeTimer()
+    {
+        var options = new InputOptions(Direction: false, Delta: false, Speed: false);
+        var history = new InputHistory(options);
+        history.Key(32, "Space", true, 0);
+        var tap = InputPainter.Draw(options, history.Snapshot(100, 50));
+        var held = InputPainter.Draw(options, history.Snapshot(1200, 50));
+        Assert.Equal(tap.Height, held.Height);
+        Assert.True(held.Width > tap.Width + 5);
+        for (int y = 0; y < tap.Height; y++)
+        {
+            int offset = y * held.Width * 4;
+            Assert.True(held.Pixels.AsSpan(offset, tap.Width * 4).SequenceEqual(tap.Pixels.AsSpan(y * tap.Width * 4, tap.Width * 4)));
+            Assert.All(held.Pixels.Skip(offset + tap.Width * 4).Take(20), b => Assert.Equal(0, b));
+        }
+    }
+
+    [Fact]
+    public void UnsupportedCodecClearsNvencWhenLoadingExistingSettings()
+    {
+        Directory.CreateDirectory(_dir);
+        File.WriteAllText(Path.Combine(_dir, "settings.json"),
+            """{"SettingsVersion":2,"VideoCodec":"VP9","UseDirectNvenc":true}""");
+        Assert.False(new SettingsService(_dir).Settings.UseDirectNvenc);
+    }
+
+    [Theory]
+    [InlineData("H.264", true)]
+    [InlineData("H.265", true)]
+    [InlineData("VP9", false)]
+    [InlineData("AV1", false)]
+    public void DirectNvencRequiresNativeOutputCodec(string codec, bool allowed)
+    {
+        var service = new SettingsService(_dir);
+        service.Settings.UseDirectNvenc = true;
+        service.Settings.VideoCodec = codec;
+        Assert.True(service.Save());
+        Assert.Equal(allowed, service.Settings.UseDirectNvenc);
+        Assert.Equal(allowed, new SettingsService(_dir).Settings.UseDirectNvenc);
+    }
+
+    [Fact]
+    public void DirectNvencIsOptInAndPersists()
+    {
+        Directory.CreateDirectory(_dir);
+        File.WriteAllText(Path.Combine(_dir, "settings.json"), "{\"SettingsVersion\":2}");
+        var service = new SettingsService(_dir);
+        Assert.False(service.Settings.UseDirectNvenc);
+        Assert.False(new ScreenRecorderLib.VideoEncoderOptions().UseDirectNvenc);
+        var draft = service.Settings.Clone();
+        draft.UseDirectNvenc = true;
+        service.Settings.ApplyChanges(service.Settings.Clone(), draft);
+        Assert.True(service.Save());
+        Assert.True(new SettingsService(_dir).Settings.UseDirectNvenc);
+        service.Settings.UseDirectNvenc = false;
+        Assert.True(service.Save());
+        Assert.False(new SettingsService(_dir).Settings.UseDirectNvenc);
+    }
+
+    [Fact]
     public void ApplyChangesCopiesOnlyEditedFields()
     {
         var baseline = new AppSettings { ScreenshotFormat = "png", LastScreenshotFolder = @"C:\old" };

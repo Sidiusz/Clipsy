@@ -34,6 +34,7 @@ internal static class CliConfigService
         ["video.fps"] = new(nameof(AppSettings.VideoFramerate), null, 0, 240),
         ["video.bitrate-mbps"] = new(nameof(AppSettings.VideoBitrateMbps), null, 1, 50),
         ["video.cursor"] = new(nameof(AppSettings.CaptureVideoCursor)),
+        ["video.direct-nvenc"] = new(nameof(AppSettings.UseDirectNvenc)),
         ["audio.microphone"] = new(nameof(AppSettings.MicrophoneEnabled)),
         ["audio.microphone-muted"] = new(nameof(AppSettings.MicrophoneMuted)),
         ["audio.microphone-device"] = new(nameof(AppSettings.MicrophoneDevice)),
@@ -107,6 +108,8 @@ internal static class CliConfigService
             return new CliResult(2, error!);
 
         var updated = SettingsService.Instance.Settings.Clone();
+        if (entry.Property == nameof(AppSettings.UseDirectNvenc) && value is true && !updated.SupportsDirectNvenc())
+            return new CliResult(2, "Direct NVENC requires H.264 or H.265.");
         GetProperty(entry).SetValue(updated, value);
         if (!SettingsService.Instance.Replace(updated))
             return new CliResult(4, "Failed to save setting.");

@@ -6,7 +6,8 @@
     xmlns:muxc="using:Microsoft.UI.Xaml.Controls"
     xmlns:controls="using:Clipsy.Controls">
 
-    <Grid Background="{ThemeResource ClipsyBg0Brush}">
+    <Grid Background="{ThemeResource ClipsyBg0Brush}"
+          PreviewKeyDown="OnDebugKeyDown" PreviewKeyUp="OnDebugKeyUp">
         <!-- Round all input fields in Settings. Scoped here so overlay/HUD
              inputs keep their own look. BasedOn the keyed Clipsy styles which
              carry the input surface + border; FontFamily kept for Onest. -->
@@ -48,7 +49,10 @@
         </Grid>
 
         <!-- ============== Body ============== -->
-        <Grid Grid.Row="1" Background="{ThemeResource ClipsyBg0Brush}">
+        <ScrollViewer Grid.Row="1" SizeChanged="OnBodySizeChanged"
+                      HorizontalScrollMode="Enabled" HorizontalScrollBarVisibility="Auto"
+                      VerticalScrollBarVisibility="Auto" IsTabStop="False">
+        <Grid x:Name="SettingsBody" Background="{ThemeResource ClipsyBg0Brush}">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition x:Name="SidebarColumn" Width="230" MinWidth="200" MaxWidth="280" />
                 <ColumnDefinition Width="*" />
@@ -214,6 +218,21 @@
                                            Text="Info" FontSize="13" VerticalAlignment="Center" TextWrapping="Wrap" />
                             </Grid>
                         </RadioButton>
+
+                        <RadioButton x:Name="NavDebug" Tag="debug" Visibility="Collapsed"
+                                     Style="{StaticResource ClipsyNavRadio}"
+                                     GroupName="ClipsyNav" Checked="OnNavChecked">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="28" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <FontIcon x:Name="IconNavDebug" Glyph="&#xEBE8;" FontSize="16"
+                                          VerticalAlignment="Center" />
+                                <TextBlock x:Name="NavDebugLabel" Grid.Column="1"
+                                           Text="Debug" FontSize="13" VerticalAlignment="Center" TextWrapping="Wrap" />
+                            </Grid>
+                        </RadioButton>
                     </StackPanel>
 
                     <Border Grid.Row="2"
@@ -349,10 +368,10 @@
                                 </StackPanel>
                             </Border>
 
-                            <Border Style="{StaticResource ClipsyGroupCard}">
-                                <StackPanel Spacing="16">
-                                    <TextBlock x:Name="LblStorage" Text="Files and saving"
-                                               Style="{StaticResource ClipsyBodyStrong}" />
+                            <Border Style="{StaticResource ClipsyGroupCard}" Padding="0">
+                              <StackPanel>
+                                <ContentControl x:Name="LblStorage" Content="Files and saving" Style="{StaticResource ClipsyGroupHeader}" />
+                                <StackPanel Padding="{StaticResource ClipsyGroupPadding}" Spacing="16">
                                     <StackPanel Spacing="10">
                                         <TextBlock x:Name="LblScreenshotFolder" Text="Screenshot folder"
                                                    Style="{StaticResource ClipsyBodyStrong}" />
@@ -395,7 +414,6 @@
                                                        Text="Remember last Save As folder"
                                                        Style="{StaticResource ClipsyBodyStrong}" />
                                             <TextBlock x:Name="HelperRemember"
-                                                       Text="New captures go to the folder you saved in last. Default: on."
                                                        Style="{StaticResource ClipsyHelper}" />
                                         </StackPanel>
                                         <ToggleButton x:Name="RememberFolderSwitch" Grid.Column="1"
@@ -425,13 +443,13 @@
                                         </ComboBox>
                                     </Grid>
                                 </StackPanel>
+                              </StackPanel>
                             </Border>
 
-                            <Border Style="{StaticResource ClipsyGroupCard}">
-                                <StackPanel Spacing="16">
-                                    <TextBlock x:Name="LblAppManagement" Text="App management"
-                                               Style="{StaticResource ClipsyBodyStrong}" />
-
+                            <Border Style="{StaticResource ClipsyGroupCard}" Padding="0">
+                              <StackPanel>
+                                <ContentControl x:Name="LblAppManagement" Content="App management" Style="{StaticResource ClipsyGroupHeader}" />
+                                <StackPanel Padding="{StaticResource ClipsyGroupPadding}" Spacing="16">
                                     <Grid ColumnSpacing="16">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="*" />
@@ -515,6 +533,7 @@
                                                       VerticalAlignment="Center" />
                                     </Grid>
                                 </StackPanel>
+                              </StackPanel>
                             </Border>
 
                         </StackPanel>
@@ -525,9 +544,10 @@
                                 <TextBlock x:Name="SubCapture" Text="Screenshot output and capture overlay behavior." Style="{StaticResource ClipsyHelper}" />
                             </StackPanel>
 
-                            <Border Style="{StaticResource ClipsyGroupCard}">
-                                <StackPanel Spacing="16">
-                                    <TextBlock x:Name="LblCaptureScreenshots" Text="Screenshots" Style="{StaticResource ClipsyBodyStrong}" />
+                            <Border Style="{StaticResource ClipsyGroupCard}" Padding="0">
+                              <StackPanel>
+                                <ContentControl x:Name="LblCaptureScreenshots" Content="Screenshots" Style="{StaticResource ClipsyGroupHeader}" />
+                                <StackPanel Padding="{StaticResource ClipsyGroupPadding}" Spacing="16">
                                     <Grid ColumnSpacing="16">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="*" />
@@ -572,7 +592,6 @@
                                             <TextBlock x:Name="LblScreenshotCursor" Text="Include cursor"
                                                        Style="{StaticResource ClipsyBodyStrong}" />
                                             <TextBlock x:Name="HelperScreenshotCursor"
-                                                       Text="Show the mouse pointer in screenshots. Default: off."
                                                        Style="{StaticResource ClipsyHelper}" />
                                         </StackPanel>
                                         <ToggleButton x:Name="ScreenshotCursorSwitch" Grid.Column="1"
@@ -590,7 +609,6 @@
                                             <TextBlock x:Name="LblModernCapture" Text="Modern capture engine"
                                                        Style="{StaticResource ClipsyBodyStrong}" />
                                             <TextBlock x:Name="HelperModernCapture"
-                                                       Text="Capture screenshots with Windows Graphics Capture. Default: on."
                                                        Style="{StaticResource ClipsyHelper}" TextWrapping="Wrap" />
                                         </StackPanel>
                                         <ToggleButton x:Name="ModernCaptureSwitch" Grid.Column="1"
@@ -616,11 +634,13 @@
                                         </Grid>
                                     </Border>
                                 </StackPanel>
+                              </StackPanel>
                             </Border>
 
-                            <Border Style="{StaticResource ClipsyGroupCard}">
-                                <StackPanel Spacing="16">
-                                    <TextBlock x:Name="LblCaptureOverlay" Text="Capture overlay" Style="{StaticResource ClipsyBodyStrong}" />
+                            <Border Style="{StaticResource ClipsyGroupCard}" Padding="0">
+                              <StackPanel>
+                                <ContentControl x:Name="LblCaptureOverlay" Content="Capture overlay" Style="{StaticResource ClipsyGroupHeader}" />
+                                <StackPanel Padding="{StaticResource ClipsyGroupPadding}" Spacing="16">
                                     <Grid ColumnSpacing="16">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="*" />
@@ -677,6 +697,7 @@
                                                       Click="OnAnyToggleChanged" VerticalAlignment="Center" />
                                     </Grid>
                                 </StackPanel>
+                              </StackPanel>
                             </Border>
                         </StackPanel>
 
@@ -689,9 +710,10 @@
                                            Text="Codec, resolution, and bitrate for screen recordings."
                                            Style="{StaticResource ClipsyHelper}" />
                             </StackPanel>
-                            <TextBlock x:Name="LblRecordingOutput" Text="Output" Style="{StaticResource ClipsyLabel}" />
-                            <Border Style="{StaticResource ClipsyGroupCard}">
-                                <StackPanel Spacing="16">
+                            <Border Style="{StaticResource ClipsyGroupCard}" Padding="0">
+                              <StackPanel>
+                                <ContentControl x:Name="LblRecordingOutput" Content="Output" Style="{StaticResource ClipsyGroupHeader}" />
+                                <StackPanel Padding="{StaticResource ClipsyGroupPadding}" Spacing="16">
                                     <Grid ColumnSpacing="16">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="*" />
@@ -701,7 +723,6 @@
                                             <TextBlock x:Name="LblResolution" Text="Resolution"
                                                        Style="{StaticResource ClipsyBodyStrong}" />
                                             <TextBlock x:Name="LblRegionNote"
-                                                       Text="Maximum video height: larger recordings are scaled down to it, smaller ones keep their size. Default: 1080p"
                                                        Style="{StaticResource ClipsyHelper}" />
                                         </StackPanel>
                                         <Border Grid.Column="1"
@@ -740,7 +761,6 @@
                                             <TextBlock x:Name="LblVideoFps" Text="Frame rate"
                                                        Style="{StaticResource ClipsyBodyStrong}" />
                                             <TextBlock x:Name="HelperVideoFps"
-                                                       Text="How many frames per second are recorded. Native follows the display refresh rate. Default: 60"
                                                        Style="{StaticResource ClipsyHelper}" />
                                         </StackPanel>
                                         <Border Grid.Column="1"
@@ -800,11 +820,30 @@
                                             <TextBlock x:Name="LblVideoCursor" Text="Include cursor"
                                                        Style="{StaticResource ClipsyBodyStrong}" />
                                             <TextBlock x:Name="HelperVideoCursor"
-                                                       Text="Show the mouse pointer in recordings. Default: on."
                                                        Style="{StaticResource ClipsyHelper}" />
                                         </StackPanel>
                                         <ToggleButton x:Name="VideoCursorSwitch" Grid.Column="1"
                                                       Style="{StaticResource ClipsyMiniToggle}"
+                                                      Click="OnAnyToggleChanged"
+                                                      VerticalAlignment="Center" />
+                                    </Grid>
+
+                                    <Border Style="{StaticResource ClipsyHairline}" />
+
+                                    <Grid ColumnSpacing="16">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Grid.Column="0" Spacing="4" VerticalAlignment="Center">
+                                            <TextBlock x:Name="LblDirectNvenc" Style="{StaticResource ClipsyBodyStrong}" />
+                                            <TextBlock x:Name="HelperDirectNvenc" Style="{StaticResource ClipsyHelper}" />
+                                            <TextBlock x:Name="DirectNvencBlocked" Style="{StaticResource ClipsyHelper}"
+                                                       Foreground="{ThemeResource ClipsyWarningBrush}" Visibility="Collapsed" />
+                                        </StackPanel>
+                                        <ToggleButton x:Name="DirectNvencSwitch" Grid.Column="1"
+                                                      Style="{StaticResource ClipsyMiniToggle}"
+                                                      AutomationProperties.LabeledBy="{Binding ElementName=LblDirectNvenc}"
                                                       Click="OnAnyToggleChanged"
                                                       VerticalAlignment="Center" />
                                     </Grid>
@@ -816,7 +855,6 @@
                                             <TextBlock x:Name="LblBitrate" Text="Bitrate"
                                                        Style="{StaticResource ClipsyBodyStrong}" />
                                             <TextBlock x:Name="HelperBitrate"
-                                                       Text="Amount of data per second of video: more means sharper picture and bigger file. The cap depends on resolution. Default: 8 Mbps"
                                                        Style="{StaticResource ClipsyHelper}" />
                                         </StackPanel>
                                         <Grid ColumnSpacing="10">
@@ -848,10 +886,12 @@
                                         </StackPanel>
                                     </Border>
                                 </StackPanel>
+                              </StackPanel>
                             </Border>
-                            <TextBlock x:Name="LblRecordingAudio" Text="Audio" Style="{StaticResource ClipsyLabel}" />
-                            <Border Style="{StaticResource ClipsyGroupCard}">
-                                <StackPanel Spacing="16">
+                            <Border Style="{StaticResource ClipsyGroupCard}" Padding="0">
+                              <StackPanel>
+                                <ContentControl x:Name="LblRecordingAudio" Content="Audio" Style="{StaticResource ClipsyGroupHeader}" />
+                                <StackPanel Padding="{StaticResource ClipsyGroupPadding}" Spacing="16">
                                     <Grid ColumnSpacing="16">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="*" />
@@ -881,7 +921,6 @@
                                             <TextBlock x:Name="LblMicEnabled" Text="Record microphone"
                                                        Style="{StaticResource ClipsyBodyStrong}" />
                                             <TextBlock x:Name="HelperMic"
-                                                       Text="Record the microphone along with the screen. Default: off."
                                                        Style="{StaticResource ClipsyHelper}" />
                                         </StackPanel>
                                         <ToggleButton x:Name="MicEnabledSwitch" Grid.Column="1"
@@ -910,10 +949,12 @@
                                         </Grid>
                                     </StackPanel>
                                 </StackPanel>
+                              </StackPanel>
                             </Border>
-                            <TextBlock x:Name="LblRecordingEncoder" Text="Encoder" Style="{StaticResource ClipsyLabel}" />
-                            <Border Style="{StaticResource ClipsyGroupCard}">
-                                <StackPanel Spacing="10">
+                            <Border Style="{StaticResource ClipsyGroupCard}" Padding="0">
+                              <StackPanel>
+                                <ContentControl x:Name="LblRecordingEncoder" Content="Encoder" Style="{StaticResource ClipsyGroupHeader}" />
+                                <StackPanel Padding="{StaticResource ClipsyGroupPadding}" Spacing="10">
                                     <StackPanel Spacing="4">
                                         <TextBlock x:Name="LblCodec" Text="Codec"
                                                    Style="{StaticResource ClipsyBodyStrong}" />
@@ -1005,6 +1046,7 @@
                                                 Visibility="Collapsed" />
                                     </StackPanel>
                                 </StackPanel>
+                              </StackPanel>
                             </Border>
                         </StackPanel>
 
@@ -1164,7 +1206,6 @@
                                             <TextBlock x:Name="LblGifColors" Text="Color count"
                                                        Style="{StaticResource ClipsyBodyStrong}" />
                                             <TextBlock x:Name="HelperGifColors"
-                                                       Text="Palette size of the GIF: fewer colors mean a smaller file. Default: 256"
                                                        Style="{StaticResource ClipsyHelper}" />
                                         </StackPanel>
                                         <Grid ColumnSpacing="10">
@@ -1189,7 +1230,6 @@
                                             <TextBlock x:Name="LblGifFps" Text="Frame rate"
                                                        Style="{StaticResource ClipsyBodyStrong}" />
                                             <TextBlock x:Name="HelperGifFps"
-                                                       Text="How many frames per second the GIF contains. Default: 12"
                                                        Style="{StaticResource ClipsyHelper}" />
                                         </StackPanel>
                                         <Grid ColumnSpacing="10">
@@ -1217,7 +1257,6 @@
                                         <StackPanel Grid.Column="0" Spacing="4" VerticalAlignment="Center">
                                             <TextBlock x:Name="LblGifDither" Text="Dithering" Style="{StaticResource ClipsyBodyStrong}" />
                                             <TextBlock x:Name="HelperGifDither"
-                                                       Text="Blends palette colors to reduce banding in gradients, but slightly increases file size. Default: on."
                                                        Style="{StaticResource ClipsyHelper}" />
                                         </StackPanel>
                                         <ToggleButton x:Name="GifDitherSwitch" Grid.Column="1"
@@ -1294,13 +1333,9 @@
                                                         <RowDefinition Height="*" />
                                                         <RowDefinition Height="Auto" />
                                                     </Grid.RowDefinitions>
-                                                    <Border Grid.Row="0" Visibility="{Binding GroupVisibility}"
-                                                            Background="{ThemeResource ClipsyBg1Brush}"
-                                                            BorderBrush="{ThemeResource ClipsyBorderSubtleBrush}" BorderThickness="{Binding GroupBorder}"
-                                                            Padding="8,8,14,8">
-                                                        <TextBlock Text="{Binding GroupLabel}" Style="{StaticResource ClipsyLabel}"
-                                                                   FontSize="13" Foreground="{ThemeResource ClipsyText2Brush}" />
-                                                    </Border>
+                                                    <ContentControl Grid.Row="0" Style="{StaticResource ClipsyGroupHeader}"
+                                                                    Content="{Binding GroupLabel}" Visibility="{Binding GroupVisibility}"
+                                                                    BorderThickness="{Binding GroupBorder}" />
                                                     <Grid Grid.Row="1" Padding="14,6" ColumnSpacing="16">
                                                         <Grid.ColumnDefinitions>
                                                             <ColumnDefinition Width="*" />
@@ -1572,6 +1607,138 @@
                             </Border>
                         </StackPanel>
 
+                        <StackPanel x:Name="PaneDebug" Spacing="16" Visibility="Collapsed">
+                            <TextBlock x:Name="HdrDebug" Style="{StaticResource ClipsySectionTitle}" />
+                            <Border Style="{StaticResource ClipsyGroupCard}" Padding="0">
+                                <StackPanel>
+                                    <ContentControl x:Name="InputHeader" Style="{StaticResource ClipsyGroupHeader}" />
+                                    <StackPanel Padding="{StaticResource ClipsyGroupPadding}" Spacing="12">
+                                        <Grid>
+                                            <TextBlock x:Name="InputRecordLabel" VerticalAlignment="Center" Style="{StaticResource ClipsyBodyStrong}" />
+                                            <ToggleButton x:Name="InputRecordSwitch" HorizontalAlignment="Right"
+                                                          AutomationProperties.LabeledBy="{Binding ElementName=InputRecordLabel}"
+                                                          Style="{StaticResource ClipsyMiniToggle}" />
+                                        </Grid>
+                                        <TextBlock x:Name="InputPrivacy" Style="{StaticResource ClipsyHelper}" Foreground="{ThemeResource ClipsyWarningBrush}" />
+                                        <Border Style="{StaticResource ClipsyHairline}" />
+                                        <Grid ColumnSpacing="14" RowSpacing="12">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <Grid.RowDefinitions>
+                                                <RowDefinition Height="Auto" />
+                                                <RowDefinition Height="Auto" />
+                                                <RowDefinition Height="Auto" />
+                                                <RowDefinition Height="Auto" />
+                                                <RowDefinition Height="Auto" />
+                                                <RowDefinition Height="Auto" />
+                                            </Grid.RowDefinitions>
+                                            <TextBlock x:Name="InputKeysLabel" VerticalAlignment="Center" Style="{StaticResource ClipsyBodyStrong}" />
+                                            <ToggleButton x:Name="InputKeys" Grid.Column="1" Style="{StaticResource ClipsyMiniToggle}"
+                                                          AutomationProperties.LabeledBy="{Binding ElementName=InputKeysLabel}" />
+                                            <TextBlock x:Name="InputHoldLabel" Grid.Row="1" VerticalAlignment="Center" Style="{StaticResource ClipsyBodyStrong}" />
+                                            <ToggleButton x:Name="InputHold" Grid.Row="1" Grid.Column="1" Style="{StaticResource ClipsyMiniToggle}"
+                                                          AutomationProperties.LabeledBy="{Binding ElementName=InputHoldLabel}" />
+                                            <TextBlock x:Name="InputClicksLabel" Grid.Row="2" VerticalAlignment="Center" Style="{StaticResource ClipsyBodyStrong}" />
+                                            <ToggleButton x:Name="InputClicks" Grid.Row="2" Grid.Column="1" Style="{StaticResource ClipsyMiniToggle}"
+                                                          AutomationProperties.LabeledBy="{Binding ElementName=InputClicksLabel}" />
+                                            <TextBlock x:Name="InputDirectionLabel" Grid.Row="3" VerticalAlignment="Center" Style="{StaticResource ClipsyBodyStrong}" />
+                                            <ToggleButton x:Name="InputDirection" Grid.Row="3" Grid.Column="1" Style="{StaticResource ClipsyMiniToggle}"
+                                                          AutomationProperties.LabeledBy="{Binding ElementName=InputDirectionLabel}" />
+                                            <TextBlock x:Name="InputDeltaLabel" Grid.Row="4" VerticalAlignment="Center" Style="{StaticResource ClipsyBodyStrong}" />
+                                            <ToggleButton x:Name="InputDelta" Grid.Row="4" Grid.Column="1" Style="{StaticResource ClipsyMiniToggle}"
+                                                          AutomationProperties.LabeledBy="{Binding ElementName=InputDeltaLabel}" />
+                                            <TextBlock x:Name="InputSpeedLabel" Grid.Row="5" VerticalAlignment="Center" Style="{StaticResource ClipsyBodyStrong}" />
+                                            <ToggleButton x:Name="InputSpeed" Grid.Row="5" Grid.Column="1" Style="{StaticResource ClipsyMiniToggle}"
+                                                          AutomationProperties.LabeledBy="{Binding ElementName=InputSpeedLabel}" />
+                                        </Grid>
+                                        <Grid>
+                                            <TextBlock x:Name="InputPreviewLabel" Style="{StaticResource ClipsyBodyStrong}" VerticalAlignment="Center" />
+                                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="10">
+                                                <TextBlock x:Name="InputBackgroundLabel" Style="{StaticResource ClipsyHelper}" VerticalAlignment="Center" />
+                                                <ComboBox x:Name="InputBackground" Width="132" SelectedIndex="2">
+                                                    <ComboBoxItem x:Name="InputDark" />
+                                                    <ComboBoxItem x:Name="InputLight" />
+                                                    <ComboBoxItem x:Name="InputGradient" />
+                                                </ComboBox>
+                                                <Button x:Name="InputPlay" Style="{StaticResource ClipsyButtonGhost}" Click="ToggleInputPreview">
+                                                    <StackPanel Orientation="Horizontal" Spacing="6">
+                                                        <FontIcon x:Name="InputPlayIcon" Glyph="&#xE768;" FontSize="13" />
+                                                        <TextBlock x:Name="InputPlayLabel" />
+                                                    </StackPanel>
+                                                </Button>
+                                            </StackPanel>
+                                        </Grid>
+                                        <Border x:Name="InputCanvas" CornerRadius="8" Padding="16" Height="210">
+                                            <Border.Background>
+                                                <LinearGradientBrush StartPoint="0,0" EndPoint="1,0.7">
+                                                    <GradientStop Color="#164D65" Offset="0" />
+                                                    <GradientStop Color="#6765AB" Offset="0.54" />
+                                                    <GradientStop Color="#E6A09B" Offset="1" />
+                                                </LinearGradientBrush>
+                                            </Border.Background>
+                                            <Image x:Name="InputImage" Stretch="Uniform" HorizontalAlignment="Left" VerticalAlignment="Bottom" />
+                                        </Border>
+                                    </StackPanel>
+                                </StackPanel>
+                            </Border>
+                            <Border Style="{StaticResource ClipsyGroupCard}" Padding="0">
+                                <StackPanel>
+                                    <ContentControl x:Name="InputAppearanceHeader" Style="{StaticResource ClipsyGroupHeader}" />
+                                    <Grid Padding="{StaticResource ClipsyGroupPadding}" RowSpacing="8" ColumnSpacing="16">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition />
+                                            <ColumnDefinition Width="62" />
+                                        </Grid.ColumnDefinitions>
+                                        <Grid.RowDefinitions>
+                                            <RowDefinition Height="Auto" />
+                                            <RowDefinition Height="Auto" />
+                                            <RowDefinition Height="Auto" />
+                                            <RowDefinition Height="Auto" />
+                                            <RowDefinition Height="Auto" />
+                                            <RowDefinition Height="Auto" />
+                                        </Grid.RowDefinitions>
+                                        <TextBlock x:Name="InputScaleLabel" Style="{StaticResource ClipsyBodyStrong}" VerticalAlignment="Center" />
+                                        <Slider x:Name="InputScale" Grid.Column="1" Minimum="50" Maximum="200" Value="100" StepFrequency="5" />
+                                        <TextBlock Grid.Column="2" VerticalAlignment="Center" HorizontalAlignment="Right">
+                                            <Run Text="{Binding Value, ElementName=InputScale}" /><Run Text="%" />
+                                        </TextBlock>
+                                        <TextBlock x:Name="InputOpacityLabel" Grid.Row="1" Style="{StaticResource ClipsyBodyStrong}" VerticalAlignment="Center" />
+                                        <Slider x:Name="InputOpacity" Grid.Row="1" Grid.Column="1" Minimum="10" Maximum="100" Value="90" />
+                                        <TextBlock Grid.Row="1" Grid.Column="2" VerticalAlignment="Center" HorizontalAlignment="Right">
+                                            <Run Text="{Binding Value, ElementName=InputOpacity}" /><Run Text="%" />
+                                        </TextBlock>
+                                        <TextBlock x:Name="InputDurationLabel" Grid.Row="2" Style="{StaticResource ClipsyBodyStrong}" VerticalAlignment="Center" />
+                                        <Slider x:Name="InputDuration" Grid.Row="2" Grid.Column="1" Minimum="0.1" Maximum="5" Value="1.5" StepFrequency="0.1" />
+                                        <TextBlock Grid.Row="2" Grid.Column="2" VerticalAlignment="Center" HorizontalAlignment="Right">
+                                            <Run Text="{Binding Value, ElementName=InputDuration}" /> <Run x:Name="InputSeconds" />
+                                        </TextBlock>
+                                        <TextBlock x:Name="InputHistoryLabel" Grid.Row="3" Style="{StaticResource ClipsyBodyStrong}" VerticalAlignment="Center" />
+                                        <Slider x:Name="InputHistory" Grid.Row="3" Grid.Column="1" Minimum="1" Maximum="16" Value="8" />
+                                        <TextBlock Grid.Row="3" Grid.Column="2" VerticalAlignment="Center" HorizontalAlignment="Right"
+                                                   Text="{Binding Value, ElementName=InputHistory}" />
+                                        <TextBlock x:Name="InputStyleLabel" Grid.Row="4" Style="{StaticResource ClipsyBodyStrong}" VerticalAlignment="Center" />
+                                        <ComboBox x:Name="InputStyle" Grid.Row="4" Grid.Column="1" Grid.ColumnSpan="2" HorizontalAlignment="Right" Width="180" SelectedIndex="0">
+                                            <ComboBoxItem x:Name="InputStyleDark" />
+                                            <ComboBoxItem x:Name="InputStyleLight" />
+                                        </ComboBox>
+                                        <TextBlock x:Name="InputPositionLabel" Grid.Row="5" Style="{StaticResource ClipsyBodyStrong}" VerticalAlignment="Center" />
+                                        <ComboBox x:Name="InputPosition" Grid.Row="5" Grid.Column="1" Grid.ColumnSpan="2" HorizontalAlignment="Right" Width="180" SelectedIndex="0">
+                                            <ComboBoxItem x:Name="InputBL" />
+                                            <ComboBoxItem x:Name="InputBR" />
+                                            <ComboBoxItem x:Name="InputTL" />
+                                            <ComboBoxItem x:Name="InputTR" />
+                                        </ComboBox>
+                                    </Grid>
+                                </StackPanel>
+                            </Border>
+                            <Border Style="{StaticResource ClipsyGroupCard}">
+                                <TextBlock x:Name="DebugBuildInfo" Style="{StaticResource ClipsyMono}"
+                                           IsTextSelectionEnabled="True" TextWrapping="Wrap" />
+                            </Border>
+                        </StackPanel>
                     </Grid>
                     </StackPanel>
                 </ScrollViewer>
@@ -1632,5 +1799,6 @@
                 </StackPanel>
             </Border>
         </Grid>
+        </ScrollViewer>
     </Grid>
 </Window>

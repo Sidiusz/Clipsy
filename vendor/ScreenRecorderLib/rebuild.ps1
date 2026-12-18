@@ -33,6 +33,10 @@ if ($needsPatch) {
     if (!$alreadyPatched) { throw 'The source does not match the recorder patches.' }
 }
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'FramePacing.h') -Destination (Join-Path $SourceDirectory 'ScreenRecorderLibNative/FramePacing.h') -Force
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'DisplayCapture.h') -Destination (Join-Path $SourceDirectory 'ScreenRecorderLibNative/DisplayCapture.h') -Force
+foreach ($header in 'DirectNvenc.h','nvEncodeAPI.h','VideoBadge.h') {
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot $header) -Destination (Join-Path $SourceDirectory "ScreenRecorderLibNative/$header") -Force
+}
 & (Join-Path $PSScriptRoot 'test-frame-pacing.ps1')
 if (!$SkipNativeBuild) {
     $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
@@ -62,4 +66,9 @@ $output = if ($OutputDirectory) { [IO.Path]::GetFullPath($OutputDirectory) } els
 New-Item -ItemType Directory -Path $output -Force | Out-Null
 & dotnet pack (Join-Path $PSScriptRoot 'Package.csproj') -c Release -o $output "/p:NativeRecorderSourceDirectory=$SourceDirectory" --nologo
 if ($LASTEXITCODE -ne 0) { throw 'Recorder package creation failed.' }
-Get-FileHash (Join-Path $output 'ScreenRecorderLib.6.6.0-clipsy.2.nupkg') -Algorithm SHA256
+$package = Join-Path $output 'ScreenRecorderLib.6.6.0-clipsy.24.nupkg'
+$sha = [Security.Cryptography.SHA256]::Create()
+try {
+    $hash = [BitConverter]::ToString($sha.ComputeHash([IO.File]::ReadAllBytes($package))).Replace('-', '')
+    Write-Output "SHA256 $hash  $package"
+} finally { $sha.Dispose() }

@@ -7,8 +7,15 @@ namespace Clipsy.Views.Settings;
 
 public sealed partial class SettingsWindow
 {
+    private static string WithDefault(string key, object value)
+    {
+        if (value is bool enabled) value = Strings.Get(enabled ? "SettingOn" : "SettingOff");
+        return Strings.Get(key) + "\n" + string.Format(Strings.Get("SettingDefault"), value);
+    }
+
     private void ApplyLocalization()
     {
+        var defaults = new AppSettings();
         NavGeneralLabel.Text  = Strings.Get("TabGeneral");
         NavCaptureLabel.Text  = Strings.Get("TabCapture");
         NavVideoLabel.Text    = Strings.Get("TabVideo");
@@ -17,6 +24,36 @@ public sealed partial class SettingsWindow
         NavHotkeysLabel.Text       = Strings.Get("TabHotkeys");
         NavNotificationsLabel.Text = Strings.Get("TabNotifications");
         NavInfoLabel.Text          = Strings.Get("TabInfo");
+        NavDebugLabel.Text = HdrDebug.Text = Strings.Get("TabDebug");
+        InputHeader.Content = Strings.Get("InputDisplay");
+        InputRecordLabel.Text = Strings.Get("InputRecord");
+        InputPreviewLabel.Text = Strings.Get("InputPreview");
+        InputBackgroundLabel.Text = Strings.Get("InputBackground");
+        InputStyleDark.Content = Strings.Get("InputDark");
+        InputStyleLight.Content = Strings.Get("InputLight");
+        InputDark.Content = Strings.Get("InputBlack");
+        InputLight.Content = Strings.Get("InputWhite");
+        InputGradient.Content = Strings.Get("InputGradient");
+        InputPrivacy.Text = Strings.Get("InputPrivacy");
+        InputPlayLabel.Text = Strings.Get(_simulation.IsRunning ? "InputStop" : "InputPlay");
+        InputKeysLabel.Text = Strings.Get("InputKeys");
+        InputHoldLabel.Text = Strings.Get("InputHold");
+        InputClicksLabel.Text = Strings.Get("InputClicks");
+        InputDirectionLabel.Text = Strings.Get("InputDirection");
+        InputDeltaLabel.Text = Strings.Get("InputDelta");
+        InputSpeedLabel.Text = Strings.Get("InputSpeed");
+        InputAppearanceHeader.Content = Strings.Get("InputAppearance");
+        InputScaleLabel.Text = Strings.Get("InputScale");
+        InputOpacityLabel.Text = Strings.Get("InputOpacity");
+        InputDurationLabel.Text = Strings.Get("InputDuration");
+        InputHistoryLabel.Text = Strings.Get("InputHistory");
+        InputStyleLabel.Text = Strings.Get("InputStyle");
+        InputPositionLabel.Text = Strings.Get("InputPosition");
+        InputBL.Content = Strings.Get("InputBL");
+        InputBR.Content = Strings.Get("InputBR");
+        InputTL.Content = Strings.Get("InputTL");
+        InputTR.Content = Strings.Get("InputTR");
+        InputSeconds.Text = Strings.Get("InputSeconds");
 
         if (TitleBarSubtitle != null) TitleBarSubtitle.Text = Strings.Get("TitleBarSubtitle");
         if (LblTipHeader != null)     LblTipHeader.Text    = Strings.Get("TipLabel");
@@ -54,21 +91,21 @@ public sealed partial class SettingsWindow
         LblTranslateTo.Text      = Strings.Get("LblTranslateTo");
         HelperTranslateTo.Text   = Strings.Get("HelperTranslateTo");
         BuildTranslateLangDropdowns();
-        HelperRemember.Text  = Strings.Get("HelperRemember");
+        HelperRemember.Text  = WithDefault("HelperRemember", defaults.RememberLastFolder);
         HelperCodec.Text    = Strings.Get("HelperCodec");
-        HelperBitrate.Text  = Strings.Get("HelperBitrate");
-        HelperGifColors.Text= Strings.Get("HelperGifColors");
-        HelperGifFps.Text   = Strings.Get("HelperGifFps");
-        HelperGifDither.Text= Strings.Get("HelperGifDither");
+        HelperBitrate.Text  = WithDefault("HelperBitrate", string.Format(Strings.Get("BitrateMbps"), defaults.VideoBitrateMbps));
+        HelperGifColors.Text= WithDefault("HelperGifColors", defaults.GifColors);
+        HelperGifFps.Text   = WithDefault("HelperGifFps", defaults.GifFps);
+        HelperGifDither.Text= WithDefault("HelperGifDither", defaults.GifDither);
 
         LblLanguage.Text         = Strings.Get("LblLanguage");
         LblTheme.Text            = Strings.Get("LblTheme");
-        LblStorage.Text          = Strings.Get("LblStorage");
-        LblCaptureScreenshots.Text = Strings.Get("LblCaptureScreenshots");
-        LblCaptureOverlay.Text   = Strings.Get("LblCaptureOverlay");
-        LblRecordingOutput.Text  = Strings.Get("LblRecordingOutput");
-        LblRecordingAudio.Text   = Strings.Get("LblRecordingAudio");
-        LblRecordingEncoder.Text = Strings.Get("LblRecordingEncoder");
+        LblStorage.Content            = Strings.Get("LblStorage");
+        LblCaptureScreenshots.Content = Strings.Get("LblCaptureScreenshots");
+        LblCaptureOverlay.Content     = Strings.Get("LblCaptureOverlay");
+        LblRecordingOutput.Content    = Strings.Get("LblRecordingOutput");
+        LblRecordingAudio.Content     = Strings.Get("LblRecordingAudio");
+        LblRecordingEncoder.Content   = Strings.Get("LblRecordingEncoder");
         LblOcrEngine.Text        = Strings.Get("LblOcrEngine");
         LblScreenshotFolder.Text = Strings.Get("LblScreenshotFolder");
         LblVideoFolder.Text      = Strings.Get("LblVideoFolder");
@@ -77,9 +114,9 @@ public sealed partial class SettingsWindow
         HelperAutostart.Text     = Strings.Get("HelperAutostart");
         LblScreenshotFormat.Text    = Strings.Get("LblScreenshotFormat");
         LblScreenshotCursor.Text    = Strings.Get("LblScreenshotCursor");
-        HelperScreenshotCursor.Text = Strings.Get("HelperScreenshotCursor");
+        HelperScreenshotCursor.Text = WithDefault("HelperScreenshotCursor", defaults.CaptureScreenshotCursor);
         LblModernCapture.Text       = Strings.Get("LblModernCapture");
-        HelperModernCapture.Text    = Strings.Get("HelperModernCapture");
+        HelperModernCapture.Text    = WithDefault("HelperModernCapture", defaults.ModernScreenshotCapture);
         LegacyCaptureWarningText.Text = Strings.Get("LegacyCaptureWarning");
         LblDynamicIslands.Text      = Strings.Get("LblDynamicIslands");
         HelperDynamicIslands.Text   = Strings.Get("HelperDynamicIslands");
@@ -90,7 +127,10 @@ public sealed partial class SettingsWindow
         HelperEyedropperCopyHex.Text   = Strings.Get("HelperEyedropperCopyHex");
         LblVideoFormat.Text         = Strings.Get("LblVideoFormat");
         LblVideoCursor.Text         = Strings.Get("LblVideoCursor");
-        HelperVideoCursor.Text      = Strings.Get("HelperVideoCursor");
+        LblDirectNvenc.Text         = Strings.Get("LblDirectNvenc");
+        HelperDirectNvenc.Text      = WithDefault("HelperDirectNvenc", defaults.UseDirectNvenc);
+        UpdateDirectNvencAvailability();
+        HelperVideoCursor.Text      = WithDefault("HelperVideoCursor", defaults.CaptureVideoCursor);
         LblJpgQuality.Text       = Strings.Get("LblJpgQuality");
         LblAfterSave.Text        = Strings.Get("LblAfterSave");
         HelperAfterSave.Text     = Strings.Get("HelperAfterSave");
@@ -98,10 +138,10 @@ public sealed partial class SettingsWindow
         HelperUpdates.Text       = Strings.Get("HelperUpdates");
         LblAutoDownload.Text     = Strings.Get("LblAutoDownload");
         HelperAutoDownload.Text  = Strings.Get("HelperAutoDownload");
-        LblAppManagement.Text    = Strings.Get("LblAppManagement");
+        LblAppManagement.Content = Strings.Get("LblAppManagement");
         LblNotifyMaster.Text     = Strings.Get("LblNotifyMaster");
         LblNotifyDuration.Text   = Strings.Get("LblNotifyDuration");
-        HelperNotifyDuration.Text = Strings.Get("HelperNotifyDuration");
+        HelperNotifyDuration.Text = WithDefault("HelperNotifyDuration", string.Format(Strings.Get("DurationSeconds"), defaults.NotificationDurationSeconds));
         UpdateNotifyDurationLabel();
         LblNotifyScreenshot.Text = Strings.Get("LblNotifyScreenshot");
         LblNotifyVideo.Text      = Strings.Get("LblNotifyVideo");
@@ -163,14 +203,14 @@ public sealed partial class SettingsWindow
         LblResolution.Text = Strings.Get("LblResolution");
         ResBtnOriginal.Content = Strings.Get("OptResNative");
         LblVideoFps.Text = Strings.Get("LblVideoFps");
-        HelperVideoFps.Text = Strings.Get("HelperVideoFps");
+        HelperVideoFps.Text = WithDefault("HelperVideoFps", defaults.VideoFramerate);
         FpsBtnNative.Content = Strings.Get("OptResNative");
         LblBitrate.Text    = Strings.Get("LblBitrate");
-        LblRegionNote.Text = Strings.Get("LblRegionNote");
+        LblRegionNote.Text = WithDefault("LblRegionNote", defaults.VideoResolution);
         LblMicEnabled.Text  = Strings.Get("LblMicEnabled");
         LblWindowAudio.Text = Strings.Get("LblWindowAudio");
-        HelperWindowAudio.Text = Strings.Get("HelperWindowAudio");
-        HelperMic.Text      = Strings.Get("HelperMic");
+        HelperWindowAudio.Text = WithDefault("HelperWindowAudio", defaults.WindowAudio == "app");
+        HelperMic.Text      = WithDefault("HelperMic", defaults.MicrophoneEnabled);
         LblMicDevice.Text   = Strings.Get("LblMicDevice");
         HelperMicDevice.Text = Strings.Get("HelperMicDevice");
         UpdateFfmpegSection();
@@ -217,7 +257,7 @@ public sealed partial class SettingsWindow
         {
             Strings.Get("TabGeneral"), Strings.Get("TabCapture"), Strings.Get("TabVideo"),
             Strings.Get("TabOcr"), Strings.Get("TabGif"), Strings.Get("TabHotkeys"),
-            Strings.Get("TabNotifications"), Strings.Get("TabInfo")
+            Strings.Get("TabNotifications"), Strings.Get("TabInfo"), Strings.Get("TabDebug")
         })
         {
             var probe = new TextBlock { Text = text, FontSize = 13, FontFamily = NavGeneralLabel.FontFamily };

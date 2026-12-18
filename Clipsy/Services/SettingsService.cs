@@ -54,6 +54,10 @@ public sealed class AppSettings
     // New key: the old experimental one was saved as false everywhere.
     public bool ModernScreenshotCapture { get; set; } = true;
     public bool CaptureVideoCursor { get; set; } = true;
+    public bool UseDirectNvenc { get; set; }
+    public InputOptions InputDisplay { get; set; } = new();
+    public bool DebugUnlocked { get; set; }
+    internal bool SupportsDirectNvenc() => VideoCodec is "H.264" or "H.265";
 
     // Capture overlay: dock toolbars to the corner where the selection drag ended
     public bool DynamicToolbarIslands { get; set; } = false;
@@ -281,6 +285,7 @@ public sealed class SettingsService
     private static void Normalize(AppSettings s)
     {
         s.FillNullStrings();
+        s.InputDisplay = (s.InputDisplay ?? new()).Normalized();
         s.Language = OneOf(s.Language, "auto", "auto", "en", "ru");
         s.Theme = OneOf(s.Theme, "auto", "auto", "dark", "light");
         s.OcrEngine = OneOf(s.OcrEngine, "PPOCRv5", "WinRT", "Tesseract", "PPOCRv5");
@@ -288,6 +293,7 @@ public sealed class SettingsService
         s.ScreenshotFormat = OneOf(s.ScreenshotFormat, "png", "png", "jpg", "webp");
         s.VideoFormat = OneOf(s.VideoFormat, "mp4", "mp4", "avi", "mkv", "gif");
         s.VideoCodec = OneOf(s.VideoCodec, "H.264", "H.264", "H.265", "VP9", "AV1");
+        if (!s.SupportsDirectNvenc()) s.UseDirectNvenc = false;
         s.VideoResolution = OneOf(s.VideoResolution, "1080p", "480p", "720p", "1080p", "1440p", "Original");
         s.UpdateInterval = OneOf(s.UpdateInterval, "daily", "hourly", "daily", "weekly", "monthly", "never");
         s.WindowAudio = OneOf(s.WindowAudio, "app", "app", "system");

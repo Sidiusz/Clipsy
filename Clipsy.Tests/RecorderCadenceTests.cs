@@ -12,9 +12,80 @@ namespace Clipsy.Tests;
 [Collection("Recording")]
 public class RecorderCadenceTests(ITestOutputHelper output)
 {
-    // A static source exposes resume stalls without opening desktop windows.
+    // Opt in only with continuous motion on the primary monitor. Counting MP4
+    // timestamps alone misses freezes because the sink fills gaps with repeats.
     [Fact]
-    public async Task Paused_source_resumes_without_waiting_for_content_changes()
+    public async Task Moving_display_delivers_fresh_frames_under_load()
+    {
+        if (Environment.GetEnvironmentVariable("CLIPSY_MOTION_TEST") != "1") return;
+        var directory = Directory.CreateTempSubdirectory("clipsy_motion_").FullName;
+        try
+        {
+            var bounds = ScreenFreezeService.EnumerateMonitors().First(m => m.IsPrimary).Bounds;
+            var desktop = ScreenFreezeService.GetVirtualScreenBounds();
+            var device = RecordingService.DevicesTouching(bounds).Single();
+            int x = bounds.Left - desktop.Left, y = bounds.Top - desktop.Top;
+            var (width, height) = RecordingService.ResolveOutputSize("1080p", bounds.Width, bounds.Height);
+            var log = Path.Combine(directory, "capture.log");
+            CapturePriority.BeginRecording();
+            using var timing = new RecordingTimerResolution();
+            using (var recorder = Recorder.CreateRecorder(new RecorderOptions
+            {
+                SourceOptions = new SourceOptions { RecordingSources = new List<RecordingSourceBase>
+                {
+                    new DisplayRecordingSource(device)
+                    {
+                        Position = new ScreenPoint(x, y), SourceRect = new ScreenRect(0, 0, bounds.Width, bounds.Height),
+                        RecorderApi = RecorderApi.WindowsGraphicsCapture, IsBorderRequired = false, IsCursorCaptureEnabled = true,
+                    },
+                } },
+                OutputOptions = new OutputOptions
+                {
+                    RecorderMode = RecorderMode.Video, OutputFrameSize = new ScreenSize(width, height),
+                    SourceRect = new ScreenRect(x, y, bounds.Width, bounds.Height), Stretch = StretchMode.Uniform,
+                },
+                VideoEncoderOptions = new VideoEncoderOptions
+                {
+                    Encoder = new H264VideoEncoder { BitrateMode = H264BitrateControlMode.UnconstrainedVBR, EncoderProfile = H264Profile.High },
+                    Framerate = 60, Bitrate = 8_000_000, IsFixedFramerate = true, IsHardwareEncodingEnabled = true,
+                },
+                AudioOptions = new AudioOptions { IsAudioEnabled = false, IsInputDeviceEnabled = false, IsOutputDeviceEnabled = false },
+                MouseOptions = new MouseOptions { IsMousePointerEnabled = true, IsMouseClicksDetected = false },
+                LogOptions = new LogOptions { IsLogEnabled = true, LogSeverityLevel = LogLevel.Info, LogFilePath = log },
+            }))
+            {
+                var finished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                recorder.OnRecordingComplete += (_, _) => finished.TrySetResult();
+                recorder.OnRecordingFailed += (_, e) => finished.TrySetException(new InvalidOperationException(e.Error));
+                recorder.Record(Path.Combine(directory, "motion.mp4"));
+                await Task.Delay(8000);
+                recorder.Stop();
+                await finished.Task.WaitAsync(TimeSpan.FromSeconds(30));
+            }
+            var trace = await File.ReadAllTextAsync(log);
+            Assert.Contains("Windows Graphics Capture", trace);
+            var stats = Regex.Match(trace,
+                @"Display direct: (\d+) ticks, (\d+) with fresh input, longest repeat (\d+) ticks");
+            Assert.True(stats.Success, "Missing direct capture statistics");
+            output.WriteLine(stats.Value);
+            int ticks = int.Parse(stats.Groups[1].Value);
+            int fresh = int.Parse(stats.Groups[2].Value);
+            Assert.True(ticks >= 390 && fresh >= 350, stats.Value);
+            Assert.InRange(int.Parse(stats.Groups[3].Value), 0, 9);
+        }
+        finally
+        {
+            CapturePriority.EndRecording();
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    // A static source exposes resume stalls without opening desktop windows.
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task Paused_source_resumes_without_waiting_for_content_changes(bool directNvenc, bool hevc)
     {
         if (Environment.GetEnvironmentVariable("CLIPSY_RECORD_TEST") != "1" || !FFmpegService.Instance.IsAvailable) return;
         var directory = Directory.CreateTempSubdirectory("clipsy_cadence_").FullName;
@@ -36,11 +107,13 @@ public class RecorderCadenceTests(ITestOutputHelper output)
                 OutputOptions = new OutputOptions { RecorderMode = RecorderMode.Video, OutputFrameSize = new ScreenSize(1920, 1080) },
                 VideoEncoderOptions = new VideoEncoderOptions
                 {
-                    Encoder = new H264VideoEncoder { BitrateMode = H264BitrateControlMode.UnconstrainedVBR, EncoderProfile = H264Profile.High },
+                    Encoder = hevc ? new H265VideoEncoder { BitrateMode = H265BitrateControlMode.CBR }
+                        : new H264VideoEncoder { BitrateMode = H264BitrateControlMode.UnconstrainedVBR, EncoderProfile = H264Profile.High },
                     Framerate = 60,
                     Bitrate = 8_000_000,
                     IsFixedFramerate = true,
                     IsHardwareEncodingEnabled = true,
+                    UseDirectNvenc = directNvenc,
                 },
                 AudioOptions = new AudioOptions { IsAudioEnabled = false },
                 MouseOptions = new MouseOptions { IsMousePointerEnabled = false, IsMouseClicksDetected = false },
@@ -82,6 +155,7 @@ public class RecorderCadenceTests(ITestOutputHelper output)
             Assert.True(duration.Success, info);
             Assert.InRange(double.Parse(duration.Groups[1].Value, CultureInfo.InvariantCulture), 5.8, 6.6);
             Assert.Contains("60 fps", info);
+            Assert.Contains(hevc ? "Video: hevc" : "Video: h264", info);
 
             async Task<double> MeasureCadence()
             {

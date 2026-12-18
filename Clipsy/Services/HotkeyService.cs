@@ -27,6 +27,8 @@ public sealed class HotkeyService : IDisposable
     private readonly DispatcherQueue _dispatcher;
     private Thread? _thread;
     private IntPtr _hwnd;
+    internal IntPtr InputWindow => _hwnd;
+    internal volatile RecordingInput? Input;
     private WndProcDelegate? _wndProc;
     private GCHandle _wndProcHandle;
     private volatile bool _running;
@@ -387,6 +389,7 @@ public sealed class HotkeyService : IDisposable
     {
         try
         {
+            if (msg == 0x00FF) Input?.Read(lParam); // WM_INPUT; DefWindowProc owns cleanup
             if (msg == WM_HOTKEY)
             {
                 int id = wParam.ToInt32();

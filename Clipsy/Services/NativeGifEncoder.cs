@@ -87,7 +87,7 @@ public static class NativeGifEncoder
                 gif.Finish();
             }
             if (written == 0) return (false, false);
-            File.Move(partial, outputGif, overwrite: true);
+            await RecordingFile.FinalizeAsync(partial, outputGif);
             ok = true;
             if (truncated) Diagnostics.Log($"NativeGif: clip truncated to {MaxFrames} frames");
             return (true, truncated);
