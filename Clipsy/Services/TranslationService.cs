@@ -26,6 +26,8 @@ public static class TranslationService
     private const int ChunkLimitGoogleChars = 4500;
     private const int ChunkLimitBingChars = 1000;
     private static readonly TimeSpan ProviderTimeout = TimeSpan.FromSeconds(5);
+    // Bing may need both a session page and a translation request, including one refresh.
+    private static readonly TimeSpan BingTimeout = TimeSpan.FromSeconds(10);
 
     public const string Bing = "Bing", Google = "Google", MyMemory = "MyMemory";
     public static readonly IReadOnlyList<string> Services = new[] { Google, Bing, MyMemory };
@@ -39,6 +41,9 @@ public static class TranslationService
 
     internal static string NormalizeService(string service)
         => Services.FirstOrDefault(s => string.Equals(s, service, StringComparison.OrdinalIgnoreCase)) ?? Google;
+
+    internal static string NormalizeLanguage(string code, string fallback)
+        => LangCatalog.FirstOrDefault(l => string.Equals(l.Code, code?.Trim(), StringComparison.OrdinalIgnoreCase))?.Code ?? fallback;
 
     internal static IEnumerable<string> Alternatives(string service)
         => Services.Where(s => s != NormalizeService(service));
@@ -73,7 +78,8 @@ public static class TranslationService
 
     public static Task<TranslationResult> TranslateAsync(string text, string from, string to,
         string service = Google, CancellationToken ct = default)
-        => TranslateAsync(text, from, to, service, TranslateChunkAsync, ProviderTimeout, ct);
+        => TranslateAsync(text, from, to, service, TranslateChunkAsync,
+            NormalizeService(service) == Bing ? BingTimeout : ProviderTimeout, ct);
 
     internal static async Task<TranslationResult> TranslateAsync(string text, string from, string to,
         string service, Func<string, string, string, string, CancellationToken, Task<TranslationResult>> translate,
@@ -81,38 +87,36 @@ public static class TranslationService
     {
         if (string.IsNullOrWhiteSpace(text)) return new TranslationResult(string.Empty);
 
-        // Auto-detected text already in the target language is translated the other way.
-        bool confident = true;
-        string? source = from == "auto" ? DetectLanguage(text, out confident) : from;
-        if (from == "auto" && source != null && confident && SameLanguage(source, to))
-            to = SameLanguage(source, "en") ? "ru" : "en";
-
         ct.ThrowIfCancellationRequested();
         service = NormalizeService(service);
-        // MyMemory has no working auto-detect.
-        string serviceFrom = service == MyMemory && from == "auto" ? source ?? "en" : from;
-        var result = await TranslateWithAsync(service, text, serviceFrom, to, translate, providerTimeout, ct).ConfigureAwait(false);
+        var pair = ResolveDirection(from, to, text, service);
+        string serviceFrom = from == "auto" && service != MyMemory ? "auto" : pair.From;
+        var result = await TranslateWithAsync(service, text, serviceFrom, pair.To, translate, providerTimeout, ct).ConfigureAwait(false);
         ct.ThrowIfCancellationRequested();
-        return result.Text != null ? result with { SourceLanguage = from == "auto" ? result.SourceLanguage ?? source : from, TargetLanguage = to } : result;
+        return result.Text != null ? result with { SourceLanguage = from == "auto" ? result.SourceLanguage ?? pair.From : from, TargetLanguage = pair.To } : result;
+    }
+
+    private static (string From, string To) ResolveDirection(string from, string to, string text, string service)
+    {
+        if (from != "auto") return (from, to);
+        string source = DetectLanguage(text, out bool confident) ?? (SameLanguage(to, "en") ? "ru" : "en");
+        // MyMemory requires two distinct explicit languages, even for short OCR fragments.
+        if ((confident || service == MyMemory) && SameLanguage(source, to))
+            to = SameLanguage(source, "en") ? "ru" : "en";
+        return (source, to);
     }
 
     internal static (string From, string To) SwapLanguages(string from, string to, string uiLanguage,
-        string text, TranslationResult? result)
+        string text, TranslationResult? result, string service = Google)
     {
-        string target = result?.TargetLanguage ?? (to == "ui" ? uiLanguage : to);
-        string source = result?.SourceLanguage
-            ?? (from == "auto" ? DetectLanguage(text, out _) : from)
-            ?? (SameLanguage(target, "en") ? "ru" : "en");
-        if (result == null && from == "auto" && DetectLanguage(text, out bool confident) != null
-            && confident && SameLanguage(source, target))
-            target = SameLanguage(source, "en") ? "ru" : "en";
-        return (target, source);
+        var pair = ResolveDirection(from, to == "ui" ? uiLanguage : to, text, NormalizeService(service));
+        return (result?.TargetLanguage ?? pair.To, result?.SourceLanguage ?? pair.From);
     }
 
     private static Task<TranslationResult> TranslateChunkAsync(string service, string chunk, string from, string to, CancellationToken ct)
         => service switch
         {
-            Bing => BingTranslator.TranslateAsync(chunk, from, to, ct),
+            Bing => BingTranslator.Shared.TranslateAsync(chunk, from, to, ct),
             Google => TranslateChunkGoogleAsync(chunk, from, to, ct),
             _ => TranslateChunkMyMemoryAsync(chunk, from, to, ct),
         };

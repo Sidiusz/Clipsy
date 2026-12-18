@@ -16,10 +16,8 @@
                 <Setter Property="FontFamily" Value="{StaticResource ClipsyFontFamily}" />
                 <Setter Property="CornerRadius" Value="{StaticResource ClipsyRadiusMd}" />
             </Style>
-            <Style TargetType="ComboBox" BasedOn="{StaticResource ClipsyComboBox}">
-                <Setter Property="FontFamily" Value="{StaticResource ClipsyFontFamily}" />
-                <Setter Property="CornerRadius" Value="{StaticResource ClipsyRadiusMd}" />
-            </Style>
+            <Style TargetType="ComboBox" BasedOn="{StaticResource ClipsySettingsCombo}" />
+            <Style TargetType="Slider" BasedOn="{StaticResource ClipsySlider}" />
         </Grid.Resources>
         <Grid.RowDefinitions>
             <RowDefinition Height="36" />
@@ -36,8 +34,7 @@
                         HorizontalAlignment="Left">
                 <Image Width="20" Height="20"
                        Source="ms-appx:///Assets/Icons/clipsy-32.png" />
-                <TextBlock Text="Clipsy" FontSize="13" FontWeight="{StaticResource ClipsyFontWeightStrong}"
-                           Foreground="{ThemeResource ClipsyTextBrush}"
+                <TextBlock Text="Clipsy" Style="{StaticResource ClipsyBodyStrong}"
                            VerticalAlignment="Center" />
                 <TextBlock Text="·" FontSize="14"
                            Foreground="{ThemeResource ClipsyText3Brush}"
@@ -313,7 +310,7 @@
                                                        Text="Auto-detect follows the system language."
                                                        Style="{StaticResource ClipsyHelper}" />
                                         </StackPanel>
-                                        <ComboBox x:Name="LangBox" Grid.Column="1" Width="240" HorizontalAlignment="Right" VerticalAlignment="Center"
+                                        <ComboBox x:Name="LangBox" Grid.Column="1" Style="{StaticResource ClipsySettingsChoice}"
                                                   SelectionChanged="OnAnyControlChanged">
                                             <ComboBoxItem x:Name="LangAuto" Content="Auto-detect" Tag="auto" />
                                             <ComboBoxItem x:Name="LangEn" Content="English" Tag="en" />
@@ -335,11 +332,7 @@
                                                        Text="Applies instantly, no restart needed."
                                                        Style="{StaticResource ClipsyHelper}" />
                                         </StackPanel>
-                                        <Border Grid.Column="1"
-                                                Background="{ThemeResource ClipsyBgInputBrush}"
-                                                BorderBrush="{ThemeResource ClipsyBorderSubtleBrush}"
-                                                BorderThickness="1" CornerRadius="6" Padding="3"
-                                                VerticalAlignment="Center">
+                                        <Border Grid.Column="1" Style="{StaticResource ClipsySegmentGroup}">
                                             <StackPanel Orientation="Horizontal" Spacing="2">
                                                 <ToggleButton x:Name="ThemeBtnAuto"
                                                               Style="{StaticResource ClipsySegmentBtn}"
@@ -434,8 +427,7 @@
                                                        Text="What Clipsy does right after a screenshot or recording is saved."
                                                        Style="{StaticResource ClipsyHelper}" />
                                         </StackPanel>
-                                        <ComboBox x:Name="AfterSaveBox" Grid.Column="1" Width="240" HorizontalAlignment="Right"
-                                                  VerticalAlignment="Center"
+                                        <ComboBox x:Name="AfterSaveBox" Grid.Column="1" Style="{StaticResource ClipsySettingsChoice}"
                                                   SelectionChanged="OnAnyControlChanged">
                                             <ComboBoxItem x:Name="AfterNothing" Content="Do nothing" Tag="nothing" />
                                             <ComboBoxItem x:Name="AfterOpenFile" Content="Open file" Tag="open-file" />
@@ -573,7 +565,7 @@
                                         <StackPanel Grid.Column="0" Spacing="6">
                                             <TextBlock x:Name="LblJpgQuality" Text="JPEG quality"
                                                        Style="{StaticResource ClipsyBodyStrong}" />
-                                            <Slider x:Name="JpgQualitySlider" StepFrequency="1"
+                                            <Slider x:Name="JpgQualitySlider"
                                                     Minimum="1" Maximum="100" Value="85"
                                                     ValueChanged="OnJpgQualityChanged"
                                                     VerticalAlignment="Center" />
@@ -725,11 +717,7 @@
                                             <TextBlock x:Name="LblRegionNote"
                                                        Style="{StaticResource ClipsyHelper}" />
                                         </StackPanel>
-                                        <Border Grid.Column="1"
-                                                Background="{ThemeResource ClipsyBgInputBrush}"
-                                                BorderBrush="{ThemeResource ClipsyBorderSubtleBrush}"
-                                                BorderThickness="1" CornerRadius="6" Padding="3"
-                                                VerticalAlignment="Center">
+                                        <Border Grid.Column="1" Style="{StaticResource ClipsySegmentGroup}">
                                             <StackPanel Orientation="Horizontal" Spacing="2">
                                                 <ToggleButton x:Name="ResBtn480p" Content="480p"
                                                               Style="{StaticResource ClipsySegmentBtn}"
@@ -763,11 +751,7 @@
                                             <TextBlock x:Name="HelperVideoFps"
                                                        Style="{StaticResource ClipsyHelper}" />
                                         </StackPanel>
-                                        <Border Grid.Column="1"
-                                                Background="{ThemeResource ClipsyBgInputBrush}"
-                                                BorderBrush="{ThemeResource ClipsyBorderSubtleBrush}"
-                                                BorderThickness="1" CornerRadius="6" Padding="3"
-                                                VerticalAlignment="Center">
+                                        <Border Grid.Column="1" Style="{StaticResource ClipsySegmentGroup}">
                                             <StackPanel Orientation="Horizontal" Spacing="2">
                                                 <ToggleButton x:Name="FpsBtn15" Content="15"
                                                               Style="{StaticResource ClipsySegmentBtn}"
@@ -799,9 +783,8 @@
                                                        Text="Format used for quick save."
                                                        Style="{StaticResource ClipsyHelper}" />
                                         </StackPanel>
-                                        <ComboBox x:Name="VideoFormatBox" Grid.Column="1" Width="240" HorizontalAlignment="Right"
-                                                  SelectionChanged="OnVideoFormatChanged"
-                                                  VerticalAlignment="Center">
+                                        <ComboBox x:Name="VideoFormatBox" Grid.Column="1" Style="{StaticResource ClipsySettingsChoice}"
+                                                  SelectionChanged="OnVideoFormatChanged">
                                             <ComboBoxItem x:Name="VidFmtMp4" Content="MP4 (recommended)" Tag="mp4" />
                                             <ComboBoxItem x:Name="VidFmtAvi" Content="AVI" Tag="avi" />
                                             <ComboBoxItem x:Name="VidFmtMkv" Content="MKV" Tag="mkv" />
@@ -862,7 +845,7 @@
                                                 <ColumnDefinition Width="*" />
                                                 <ColumnDefinition Width="64" />
                                             </Grid.ColumnDefinitions>
-                                            <Slider x:Name="BitrateSlider" Grid.Column="0" StepFrequency="1"
+                                            <Slider x:Name="BitrateSlider" Grid.Column="0"
                                                     Minimum="1" Maximum="50" Value="8"
                                                     ValueChanged="OnBitrateChanged" />
                                             <TextBlock x:Name="BitrateLabel" Grid.Column="1"
@@ -966,39 +949,39 @@
                                         <RadioButton x:Name="RadioCodecH264" Style="{StaticResource ClipsyRadioCard}"
                                                      GroupName="Codec" Tag="H.264" Checked="OnAnyControlChanged">
                                             <StackPanel Spacing="2">
-                                                <TextBlock Text="H.264" FontSize="13" FontWeight="{StaticResource ClipsyFontWeightStrong}" />
+                                                <TextBlock Text="H.264" Style="{StaticResource ClipsyCardTitle}" />
                                                 <TextBlock x:Name="LblCodecH264Desc" Text="Wide compatibility, hardware-accelerated"
-                                                           FontSize="11" TextWrapping="Wrap" />
+                                                           Style="{StaticResource ClipsyCardDescription}" />
                                             </StackPanel>
                                         </RadioButton>
                                         <RadioButton x:Name="RadioCodecH265" Style="{StaticResource ClipsyRadioCard}"
                                                      GroupName="Codec" Tag="H.265" Checked="OnAnyControlChanged">
                                             <StackPanel Spacing="2">
-                                                <TextBlock Text="H.265" FontSize="13" FontWeight="{StaticResource ClipsyFontWeightStrong}" />
+                                                <TextBlock Text="H.265" Style="{StaticResource ClipsyCardTitle}" />
                                                 <TextBlock x:Name="LblCodecH265Desc" Text="Smaller files, slower encode"
-                                                           FontSize="11" TextWrapping="Wrap" />
+                                                           Style="{StaticResource ClipsyCardDescription}" />
                                             </StackPanel>
                                         </RadioButton>
                                         <RadioButton x:Name="RadioCodecVp9" Style="{StaticResource ClipsyRadioCard}"
                                                      GroupName="Codec" Tag="VP9" Checked="OnAnyControlChanged">
                                             <StackPanel Spacing="2">
                                                 <StackPanel Orientation="Horizontal" Spacing="6">
-                                                    <TextBlock Text="VP9" FontSize="13" FontWeight="{StaticResource ClipsyFontWeightStrong}" />
+                                                    <TextBlock Text="VP9" Style="{StaticResource ClipsyCardTitle}" />
                                                     <controls:ExperimentalBadge />
                                                 </StackPanel>
                                                 <TextBlock x:Name="LblCodecVp9Desc" Text="Web-friendly, open codec"
-                                                           FontSize="11" TextWrapping="Wrap" />
+                                                           Style="{StaticResource ClipsyCardDescription}" />
                                             </StackPanel>
                                         </RadioButton>
                                         <RadioButton x:Name="RadioCodecAv1" Style="{StaticResource ClipsyRadioCard}"
                                                      GroupName="Codec" Tag="AV1" Checked="OnAnyControlChanged">
                                             <StackPanel Spacing="2">
                                                 <StackPanel Orientation="Horizontal" Spacing="6">
-                                                    <TextBlock Text="AV1" FontSize="13" FontWeight="{StaticResource ClipsyFontWeightStrong}" />
+                                                    <TextBlock Text="AV1" Style="{StaticResource ClipsyCardTitle}" />
                                                     <controls:ExperimentalBadge />
                                                 </StackPanel>
                                                 <TextBlock x:Name="LblCodecAv1Desc" Text="Smallest, very slow encoder"
-                                                           FontSize="11" TextWrapping="Wrap" />
+                                                           Style="{StaticResource ClipsyCardDescription}" />
                                             </StackPanel>
                                         </RadioButton>
                                     </StackPanel>
@@ -1081,7 +1064,7 @@
                                                        Text="Engine that recognizes text in captures."
                                                        Style="{StaticResource ClipsyHelper}" />
                                         </StackPanel>
-                                        <ComboBox x:Name="OcrEngineBox" Grid.Column="1" Width="240" HorizontalAlignment="Right" VerticalAlignment="Center"
+                                        <ComboBox x:Name="OcrEngineBox" Grid.Column="1" Style="{StaticResource ClipsySettingsChoice}"
                                                   SelectionChanged="OnOcrEngineChanged">
                                             <ComboBoxItem x:Name="OcrTesseract" Content="Tesseract" Tag="Tesseract" />
                                             <ComboBoxItem x:Name="OcrPpOcrV5" Content="PP-OCRv5" Tag="PPOCRv5" />
@@ -1136,9 +1119,7 @@
                                                        Text="Service and language pair used when translating recognized text."
                                                        Style="{StaticResource ClipsyHelper}" />
                                         </StackPanel>
-                                        <ComboBox x:Name="TranslateServiceBox" Grid.Column="1" Width="240"
-                                                  HorizontalAlignment="Right"
-                                                  VerticalAlignment="Center"
+                                        <ComboBox x:Name="TranslateServiceBox" Grid.Column="1" Style="{StaticResource ClipsySettingsChoice}"
                                                   SelectionChanged="OnAnyControlChanged">
                                             <ComboBoxItem x:Name="TrSvcBing" Content="Microsoft Translator" Tag="Bing" />
                                             <ComboBoxItem x:Name="TrSvcGoogle" Content="Google Translate" Tag="Google" />
@@ -1160,9 +1141,7 @@
                                                        Text="Source language of the recognized text."
                                                        Style="{StaticResource ClipsyHelper}" />
                                         </StackPanel>
-                                        <ComboBox x:Name="TranslateFromBox" Grid.Column="1" Width="240"
-                                                  HorizontalAlignment="Right"
-                                                  VerticalAlignment="Center"
+                                        <ComboBox x:Name="TranslateFromBox" Grid.Column="1" Style="{StaticResource ClipsySettingsChoice}"
                                                   SelectionChanged="OnAnyControlChanged" />
                                     </Grid>
 
@@ -1180,9 +1159,7 @@
                                                        Text="Language the text is translated into."
                                                        Style="{StaticResource ClipsyHelper}" />
                                         </StackPanel>
-                                        <ComboBox x:Name="TranslateToBox" Grid.Column="1" Width="240"
-                                                  HorizontalAlignment="Right"
-                                                  VerticalAlignment="Center"
+                                        <ComboBox x:Name="TranslateToBox" Grid.Column="1" Style="{StaticResource ClipsySettingsChoice}"
                                                   SelectionChanged="OnAnyControlChanged" />
                                     </Grid>
                                 </StackPanel>
@@ -1237,7 +1214,7 @@
                                                 <ColumnDefinition Width="*" />
                                                 <ColumnDefinition Width="48" />
                                             </Grid.ColumnDefinitions>
-                                            <Slider x:Name="GifFpsSlider" Grid.Column="0" StepFrequency="1"
+                                            <Slider x:Name="GifFpsSlider" Grid.Column="0"
                                                     Minimum="1" Maximum="30" Value="12"
                                                     ValueChanged="OnGifFpsChanged" />
                                             <TextBlock x:Name="GifFpsLabel" Grid.Column="1"
@@ -1343,10 +1320,8 @@
                                                             <ColumnDefinition Width="60" />
                                                         </Grid.ColumnDefinitions>
                                                         <TextBlock Grid.Column="0"
-                                                                   Text="{Binding Label}"
-                                                                   FontSize="13"
-                                                                   FontWeight="{StaticResource ClipsyFontWeightStrong}"
-                                                                   Foreground="{ThemeResource ClipsyTextBrush}"
+                                                                  Text="{Binding Label}"
+                                                                  Style="{StaticResource ClipsyBodyStrong}"
                                                                    VerticalAlignment="Center" />
                                                         <Button Grid.Column="1"
                                                                 Style="{StaticResource ClipsyKeyChip}"
@@ -1427,7 +1402,7 @@
                                                 <TextBlock x:Name="HelperNotifyDuration" Text="How long notifications stay visible." Style="{StaticResource ClipsyHelper}" />
                                             </StackPanel>
                                             <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
-                                                <Slider x:Name="NotifyDurationSlider" Width="180" Minimum="1" Maximum="30" Value="5" StepFrequency="1"
+                                                <Slider x:Name="NotifyDurationSlider" Width="180" Minimum="1" Maximum="30" Value="5"
                                                         ValueChanged="OnNotifyDurationChanged" />
                                                 <TextBlock x:Name="NotifyDurationLabel" Width="42" Style="{StaticResource ClipsyMono}" VerticalAlignment="Center" />
                                             </StackPanel>
@@ -1759,7 +1734,7 @@
                         <!-- Reset is the destructive action — pushed to the far left and
                              styled danger so it's never confused with Save/Close. -->
                         <Button x:Name="BtnReset" Style="{StaticResource ClipsyButtonDanger}"
-                                Content="Reset" Click="OnReset" MinWidth="120" />
+                                Content="Reset" Click="OnReset" MinWidth="{StaticResource ClipsyFooterButtonMinWidth}" />
                         <TextBlock x:Name="FooterStatusText"
                                    Style="{StaticResource ClipsyHelper}"
                                    Margin="12,0,0,0"
@@ -1767,9 +1742,9 @@
                     </StackPanel>
                     <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
                         <!-- Equal width so Close/Save read as a paired action. -->
-                        <Button x:Name="BtnClose" Content="Close" Click="OnClose" MinWidth="120" />
+                        <Button x:Name="BtnClose" Content="Close" Click="OnClose" Style="{StaticResource ClipsyCloseButton}" />
                         <Button x:Name="BtnSave" Style="{StaticResource ClipsyButtonPrimary}"
-                                Content="Save changes" Click="OnSave" MinWidth="120" IsEnabled="False" />
+                                Content="Save changes" Click="OnSave" MinWidth="{StaticResource ClipsyFooterButtonMinWidth}" IsEnabled="False" />
                     </StackPanel>
                 </Grid>
             </Border>

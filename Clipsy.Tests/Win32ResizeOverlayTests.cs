@@ -12,7 +12,7 @@ public class Win32ResizeOverlayTests
     {
         // Timing means nothing on a shared CI runner without a real display.
         if (System.Environment.GetEnvironmentVariable("CI") == "true") return;
-        var overlay = new Win32ResizeOverlay();
+        var overlay = new Win32ResizeOverlay(System.Drawing.Color.Orange);
         Assert.True(overlay.Create(-30000, -30000, 2560, 1440));
         try
         {

@@ -85,7 +85,7 @@ public static class NotificationService
             action3Icon:    CopyGlyph,
             action3Tooltip: Strings.Get("ToastCopyToClipboard"),
             action3:        () => CopyInBackground(() => ClipboardService.SetImageFile(filePath)),
-            action1Icon:    "\xE8E5",
+            action1Icon:    "\uE91B", // Photo
             action1Tooltip: Strings.Get("ToastOpenFile"),
             action1:        () => OpenFile(filePath),
             action2Icon:    "\xE838",
@@ -102,7 +102,7 @@ public static class NotificationService
             Strings.Get("ToastVideoSaved"),
             $"{fileName} · {FormatSize(sizeKb)}",
             ToastCategory.Video,
-            action1Icon:    "\xE8E5",
+            action1Icon:    "\uE768", // Play
             action1Tooltip: Strings.Get("ToastOpenFile"),
             action1:        () => OpenFile(filePath),
             action2Icon:    "\xE838",

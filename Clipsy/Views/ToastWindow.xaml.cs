@@ -334,7 +334,7 @@ public sealed partial class ToastWindow : Window
     private static void ResetActionButton(Button btn)
     {
         btn.Content = null;
-        btn.Style = (Style)Application.Current.Resources["ClipsyButtonGhost"];
+        btn.Style = (Style)Application.Current.Resources["ClipsyToastButton"];
         btn.Visibility = Visibility.Collapsed;
         ToolTipService.SetToolTip(btn, null);
     }
@@ -342,7 +342,7 @@ public sealed partial class ToastWindow : Window
     private static void SetupActionButton(Button btn, string? icon, string? tooltip, bool isPrimary)
     {
         // Toast windows are pooled: an earlier primary button must not stay orange.
-        btn.Style = (Style)Application.Current.Resources[isPrimary ? "ClipsyButtonPrimary" : "ClipsyButtonGhost"];
+        btn.Style = (Style)Application.Current.Resources[isPrimary ? "ClipsyToastButtonPrimary" : "ClipsyToastButton"];
         if (string.IsNullOrEmpty(icon)) return;
 
         btn.Content = new FontIcon { Glyph = icon, FontSize = 13 };

@@ -1,10 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  Clipsy control styles. Targets the same classes used in your existing
-  XAML — Button, ToggleButton, TextBox, ComboBox, ToggleSwitch, Slider —
-  plus named styles for IconButtons, toolbars, cards, kbd, etc.
-
-  Drop into Themes/ and merge from App.xaml (after Clipsy.Tokens.xaml).
+  Shared control styles. Load after Clipsy.Tokens.xaml.
 -->
 <ResourceDictionary
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
@@ -96,7 +92,6 @@
 
     <!-- NOTE: implicit Button style removed — broke ComboBox internal DropDownGlyph button.
          Use Style="{StaticResource ClipsyButton}" explicitly. -->
-    <!--<Style TargetType="Button" BasedOn="{StaticResource ClipsyButton}" />-->
 
     <Style x:Key="ClipsyButtonPrimary" TargetType="Button" BasedOn="{StaticResource ClipsyButton}">
         <Setter Property="Background" Value="{ThemeResource ClipsyAccentBrush}" />
@@ -246,10 +241,21 @@
         </Setter>
     </Style>
 
-    <Style x:Key="ClipsyButtonSm" TargetType="Button" BasedOn="{StaticResource ClipsyButton}">
-        <Setter Property="Height" Value="{StaticResource ClipsyControlHeightSm}" />
-        <Setter Property="Padding" Value="10,0,10,0" />
-        <Setter Property="FontSize" Value="11" />
+    <!-- Toast actions switch styles at runtime when a pooled toast is reused. -->
+    <Style x:Key="ClipsyToastButton" TargetType="Button" BasedOn="{StaticResource ClipsyButtonGhost}">
+        <Setter Property="Width" Value="{StaticResource ClipsyToastButtonSize}" />
+        <Setter Property="Height" Value="{StaticResource ClipsyToastButtonSize}" />
+        <Setter Property="Padding" Value="0" />
+    </Style>
+    <Style x:Key="ClipsyToastButtonPrimary" TargetType="Button" BasedOn="{StaticResource ClipsyButtonPrimary}">
+        <Setter Property="Width" Value="{StaticResource ClipsyToastButtonSize}" />
+        <Setter Property="Height" Value="{StaticResource ClipsyToastButtonSize}" />
+        <Setter Property="Padding" Value="0" />
+    </Style>
+
+    <!-- Preserve the system template and its focus states for the neutral footer action. -->
+    <Style x:Key="ClipsyCloseButton" TargetType="Button" BasedOn="{StaticResource DefaultButtonStyle}">
+        <Setter Property="MinWidth" Value="{StaticResource ClipsyFooterButtonMinWidth}" />
     </Style>
 
     <!-- ============================================================
@@ -489,7 +495,6 @@
         <Setter Property="FontSize" Value="12" />
         <Setter Property="SelectionHighlightColor" Value="{ThemeResource ClipsyAccentBrush}" />
     </Style>
-    <!--<Style TargetType="TextBox" BasedOn="{StaticResource ClipsyTextBox}" />-->
 
     <!-- ============================================================
          Combo box
@@ -504,16 +509,25 @@
         <Setter Property="FontSize" Value="12" />
         <Setter Property="Padding" Value="10,4,8,4" />
     </Style>
-    <!--<Style TargetType="ComboBox" BasedOn="{StaticResource ClipsyComboBox}" />-->
-
-    <!-- ============================================================
-         ToggleSwitch — strip the Header label area to look like our pill
-         ============================================================ -->
-    <Style x:Key="ClipsyToggleSwitch" TargetType="ToggleSwitch">
-        <Setter Property="OffContent" Value="" />
-        <Setter Property="OnContent" Value="" />
-        <Setter Property="Foreground" Value="{ThemeResource ClipsyTextBrush}" />
-        <Setter Property="FontSize" Value="12" />
+    <Style x:Key="ClipsySettingsCombo" TargetType="ComboBox" BasedOn="{StaticResource ClipsyComboBox}">
+        <Setter Property="FontFamily" Value="{StaticResource ClipsyFontFamily}" />
+        <Setter Property="CornerRadius" Value="{StaticResource ClipsyRadiusMd}" />
+    </Style>
+    <Style x:Key="ClipsySettingsChoice" TargetType="ComboBox" BasedOn="{StaticResource ClipsySettingsCombo}">
+        <Setter Property="Width" Value="240" />
+        <Setter Property="HorizontalAlignment" Value="Right" />
+        <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+    <Style x:Key="ClipsySlider" TargetType="Slider" BasedOn="{StaticResource DefaultSliderStyle}">
+        <Setter Property="StepFrequency" Value="1" />
+    </Style>
+    <Style x:Key="ClipsySegmentGroup" TargetType="Border">
+        <Setter Property="Background" Value="{ThemeResource ClipsyBgInputBrush}" />
+        <Setter Property="BorderBrush" Value="{ThemeResource ClipsyBorderSubtleBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="CornerRadius" Value="{StaticResource ClipsyRadiusMd}" />
+        <Setter Property="Padding" Value="3" />
+        <Setter Property="VerticalAlignment" Value="Center" />
     </Style>
 
     <!-- ============================================================
@@ -570,7 +584,7 @@
     <Style x:Key="ClipsyLabel" TargetType="TextBlock">
         <Setter Property="FontFamily" Value="{StaticResource ClipsyFontFamily}" />
         <Setter Property="Foreground" Value="{ThemeResource ClipsyText3Brush}" />
-        <Setter Property="FontSize" Value="11" />
+        <Setter Property="FontSize" Value="{StaticResource ClipsyFontSizeLabel}" />
         <Setter Property="FontWeight" Value="{StaticResource ClipsyFontWeightLabel}" />
         <Setter Property="CharacterSpacing" Value="60" />
     </Style>
@@ -579,7 +593,7 @@
     <Style x:Key="ClipsyBody" TargetType="TextBlock">
         <Setter Property="FontFamily" Value="{StaticResource ClipsyFontFamily}" />
         <Setter Property="Foreground" Value="{ThemeResource ClipsyText2Brush}" />
-        <Setter Property="FontSize" Value="13" />
+        <Setter Property="FontSize" Value="{StaticResource ClipsyFontSizeBody}" />
     </Style>
 
     <!-- Shared by settings cards and groups inside lists. -->
@@ -600,27 +614,89 @@
         </Setter>
     </Style>
 
-    <!-- 13 / 500 strong body -->
-    <Style x:Key="ClipsyBodyStrong" TargetType="TextBlock">
+    <!-- Card text inherits the radio button's state-dependent foreground. -->
+    <Style x:Key="ClipsyCardTitle" TargetType="TextBlock">
         <Setter Property="FontFamily" Value="{StaticResource ClipsyFontFamily}" />
-        <Setter Property="Foreground" Value="{ThemeResource ClipsyTextBrush}" />
-        <Setter Property="FontSize" Value="13" />
+        <Setter Property="FontSize" Value="{StaticResource ClipsyFontSizeBody}" />
         <Setter Property="FontWeight" Value="{StaticResource ClipsyFontWeightStrong}" />
     </Style>
+    <Style x:Key="ClipsyBodyStrong" TargetType="TextBlock" BasedOn="{StaticResource ClipsyCardTitle}">
+        <Setter Property="Foreground" Value="{ThemeResource ClipsyTextBrush}" />
+    </Style>
 
-    <!-- 11 helper (parameter descriptions) -->
-    <Style x:Key="ClipsyHelper" TargetType="TextBlock">
+    <Style x:Key="ClipsyCardDescription" TargetType="TextBlock">
         <Setter Property="FontFamily" Value="{StaticResource ClipsyFontFamily}" />
-        <Setter Property="Foreground" Value="{ThemeResource ClipsyText3Brush}" />
-        <Setter Property="FontSize" Value="11" />
+        <Setter Property="FontSize" Value="{StaticResource ClipsyFontSizeHelper}" />
         <Setter Property="TextWrapping" Value="Wrap" />
+    </Style>
+    <Style x:Key="ClipsyHelper" TargetType="TextBlock" BasedOn="{StaticResource ClipsyCardDescription}">
+        <Setter Property="Foreground" Value="{ThemeResource ClipsyText3Brush}" />
+    </Style>
+
+    <!-- Tray menu -->
+    <Style x:Key="ClipsyTrayRow" TargetType="Grid">
+        <Setter Property="Height" Value="34" />
+        <Setter Property="Margin" Value="0,1" />
+        <Setter Property="CornerRadius" Value="{StaticResource ClipsyRadiusMd}" />
+        <Setter Property="Background" Value="Transparent" />
+    </Style>
+    <Style x:Key="ClipsyTrayIcon" TargetType="FontIcon">
+        <Setter Property="FontSize" Value="15" />
+        <Setter Property="Foreground" Value="{ThemeResource ClipsyText2Brush}" />
+        <Setter Property="HorizontalAlignment" Value="Center" />
+        <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+    <Style x:Key="ClipsyTrayText" TargetType="TextBlock" BasedOn="{StaticResource ClipsyBody}">
+        <Setter Property="Foreground" Value="{ThemeResource ClipsyTextBrush}" />
+        <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+
+    <!-- Capture toolbar and OCR/translation panels -->
+    <Style x:Key="ClipsyToolShortcut" TargetType="TextBlock">
+        <Setter Property="FontFamily" Value="{StaticResource ClipsyFontFamily}" />
+        <Setter Property="FontSize" Value="8" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="Opacity" Value="0.65" />
+        <Setter Property="HorizontalAlignment" Value="Left" />
+        <Setter Property="VerticalAlignment" Value="Top" />
+        <Setter Property="Margin" Value="3,2,0,0" />
+        <Setter Property="IsHitTestVisible" Value="False" />
+    </Style>
+    <Style x:Key="ClipsyResultPanel" TargetType="Border">
+        <Setter Property="Background" Value="{ThemeResource ClipsyBg1Brush}" />
+        <Setter Property="BorderBrush" Value="{ThemeResource ClipsyBorderBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="CornerRadius" Value="{StaticResource ClipsyRadiusLg}" />
+    </Style>
+    <Style x:Key="ClipsyResultText" TargetType="TextBox">
+        <Setter Property="FontFamily" Value="{StaticResource ClipsyFontFamily}" />
+        <Setter Property="FontSize" Value="{StaticResource ClipsyFontSizeBody}" />
+        <Setter Property="Foreground" Value="{ThemeResource ClipsyTextBrush}" />
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="BorderThickness" Value="0" />
+        <Setter Property="TextWrapping" Value="Wrap" />
+        <Setter Property="AcceptsReturn" Value="True" />
+        <Setter Property="IsReadOnly" Value="True" />
+    </Style>
+    <Style x:Key="ClipsyTranslationAction" TargetType="Button" BasedOn="{StaticResource DefaultButtonStyle}">
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="BorderThickness" Value="0" />
+        <Setter Property="Padding" Value="0" />
+    </Style>
+    <Style x:Key="ClipsyLanguageButton" TargetType="Button" BasedOn="{StaticResource ClipsyTranslationAction}">
+        <Setter Property="Background" Value="{ThemeResource ClipsyBg3Brush}" />
+        <Setter Property="Padding" Value="8,3" />
+        <Setter Property="MinWidth" Value="44" />
+        <Setter Property="CornerRadius" Value="{StaticResource ClipsyRadiusSm}" />
+        <Setter Property="FontSize" Value="{StaticResource ClipsyFontSizeLabel}" />
+        <Setter Property="FontWeight" Value="{StaticResource ClipsyFontWeightLabel}" />
     </Style>
 
     <!-- 20 section title -->
     <Style x:Key="ClipsySectionTitle" TargetType="TextBlock">
         <Setter Property="FontFamily" Value="{StaticResource ClipsyFontFamily}" />
         <Setter Property="Foreground" Value="{ThemeResource ClipsyTextBrush}" />
-        <Setter Property="FontSize" Value="20" />
+        <Setter Property="FontSize" Value="{StaticResource ClipsyFontSizeTitle}" />
         <Setter Property="FontWeight" Value="{StaticResource ClipsyFontWeightTitle}" />
     </Style>
 
@@ -714,107 +790,6 @@
         </Setter>
     </Style>
 
-    <!-- Sidebar nav item (legacy ListView container, kept for compat) -->
-    <Style x:Key="ClipsyNavItem" TargetType="ListViewItem">
-        <Setter Property="MinHeight" Value="36" />
-        <Setter Property="Padding" Value="0" />
-        <Setter Property="Margin" Value="0,2,0,2" />
-        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-        <Setter Property="Background" Value="Transparent" />
-        <Setter Property="Foreground" Value="{ThemeResource ClipsyText2Brush}" />
-        <Setter Property="UseSystemFocusVisuals" Value="False" />
-        <Setter Property="Template">
-            <Setter.Value>
-                <ControlTemplate TargetType="ListViewItem">
-                    <Grid>
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="Auto" />
-                            <ColumnDefinition Width="*" />
-                        </Grid.ColumnDefinitions>
-                        <Rectangle x:Name="AccentBar" Grid.Column="0"
-                                   Width="3" Height="22"
-                                   Fill="{ThemeResource ClipsyAccentBrush}"
-                                   RadiusX="2" RadiusY="2"
-                                   HorizontalAlignment="Left"
-                                   VerticalAlignment="Center"
-                                   Visibility="Collapsed" />
-                        <Border x:Name="RootBorder" Grid.Column="1"
-                                Background="Transparent"
-                                CornerRadius="6"
-                                Margin="8,0,8,0">
-                            <ContentPresenter x:Name="ContentPresenter"
-                                              Content="{TemplateBinding Content}"
-                                              ContentTemplate="{TemplateBinding ContentTemplate}"
-                                              Foreground="{TemplateBinding Foreground}"
-                                              HorizontalContentAlignment="Stretch"
-                                              VerticalContentAlignment="Center"
-                                              Padding="10,0" />
-                        </Border>
-                        <VisualStateManager.VisualStateGroups>
-                            <VisualStateGroup x:Name="CommonStates">
-                                <VisualState x:Name="Normal" />
-                                <VisualState x:Name="PointerOver">
-                                    <VisualState.Setters>
-                                        <Setter Target="RootBorder.Background" Value="{ThemeResource ClipsyBg2Brush}" />
-                                    </VisualState.Setters>
-                                </VisualState>
-                                <VisualState x:Name="Pressed">
-                                    <VisualState.Setters>
-                                        <Setter Target="RootBorder.Background" Value="{ThemeResource ClipsyBg3Brush}" />
-                                    </VisualState.Setters>
-                                </VisualState>
-                            </VisualStateGroup>
-                            <VisualStateGroup x:Name="SelectionStates">
-                                <VisualState x:Name="Unselected">
-                                    <VisualState.Setters>
-                                        <Setter Target="AccentBar.Visibility" Value="Collapsed" />
-                                        <Setter Target="ContentPresenter.Foreground" Value="{ThemeResource ClipsyText2Brush}" />
-                                        <Setter Target="RootBorder.Background" Value="Transparent" />
-                                    </VisualState.Setters>
-                                </VisualState>
-                                <VisualState x:Name="UnselectedPointerOver">
-                                    <VisualState.Setters>
-                                        <Setter Target="AccentBar.Visibility" Value="Collapsed" />
-                                        <Setter Target="ContentPresenter.Foreground" Value="{ThemeResource ClipsyText2Brush}" />
-                                        <Setter Target="RootBorder.Background" Value="{ThemeResource ClipsyBg2Brush}" />
-                                    </VisualState.Setters>
-                                </VisualState>
-                                <VisualState x:Name="UnselectedPressed">
-                                    <VisualState.Setters>
-                                        <Setter Target="AccentBar.Visibility" Value="Collapsed" />
-                                        <Setter Target="ContentPresenter.Foreground" Value="{ThemeResource ClipsyText2Brush}" />
-                                        <Setter Target="RootBorder.Background" Value="{ThemeResource ClipsyBg3Brush}" />
-                                    </VisualState.Setters>
-                                </VisualState>
-                                <VisualState x:Name="Selected">
-                                    <VisualState.Setters>
-                                        <Setter Target="RootBorder.Background" Value="{ThemeResource ClipsyBg3Brush}" />
-                                        <Setter Target="ContentPresenter.Foreground" Value="{ThemeResource ClipsyTextBrush}" />
-                                        <Setter Target="AccentBar.Visibility" Value="Visible" />
-                                    </VisualState.Setters>
-                                </VisualState>
-                                <VisualState x:Name="SelectedPointerOver">
-                                    <VisualState.Setters>
-                                        <Setter Target="RootBorder.Background" Value="{ThemeResource ClipsyBg3Brush}" />
-                                        <Setter Target="ContentPresenter.Foreground" Value="{ThemeResource ClipsyTextBrush}" />
-                                        <Setter Target="AccentBar.Visibility" Value="Visible" />
-                                    </VisualState.Setters>
-                                </VisualState>
-                                <VisualState x:Name="SelectedPressed">
-                                    <VisualState.Setters>
-                                        <Setter Target="RootBorder.Background" Value="{ThemeResource ClipsyBg3Brush}" />
-                                        <Setter Target="ContentPresenter.Foreground" Value="{ThemeResource ClipsyTextBrush}" />
-                                        <Setter Target="AccentBar.Visibility" Value="Visible" />
-                                    </VisualState.Setters>
-                                </VisualState>
-                            </VisualStateGroup>
-                        </VisualStateManager.VisualStateGroups>
-                    </Grid>
-                </ControlTemplate>
-            </Setter.Value>
-        </Setter>
-    </Style>
-
     <!-- Hotkey binding chip: transparent fill, border-only, monospace text -->
     <Style x:Key="ClipsyKeyChip" TargetType="Button">
         <Setter Property="Background" Value="Transparent" />
@@ -862,82 +837,6 @@
                                 <VisualState x:Name="Disabled">
                                     <VisualState.Setters>
                                         <Setter Target="RootGrid.Opacity" Value="0.45" />
-                                    </VisualState.Setters>
-                                </VisualState>
-                            </VisualStateGroup>
-                        </VisualStateManager.VisualStateGroups>
-                    </Grid>
-                </ControlTemplate>
-            </Setter.Value>
-        </Setter>
-    </Style>
-
-    <!-- Titlebar caption button: 46x36 transparent, hover bg #35373C -->
-    <Style x:Key="ClipsyCaptionBtn" TargetType="Button">
-        <Setter Property="Background" Value="Transparent" />
-        <Setter Property="Foreground" Value="{ThemeResource ClipsyText2Brush}" />
-        <Setter Property="BorderThickness" Value="0" />
-        <Setter Property="CornerRadius" Value="0" />
-        <Setter Property="Width" Value="46" />
-        <Setter Property="Height" Value="36" />
-        <Setter Property="MinWidth" Value="0" />
-        <Setter Property="Padding" Value="0" />
-        <Setter Property="FontSize" Value="10" />
-        <Setter Property="UseSystemFocusVisuals" Value="False" />
-        <Setter Property="Template">
-            <Setter.Value>
-                <ControlTemplate TargetType="Button">
-                    <Grid x:Name="RootGrid" Background="{TemplateBinding Background}">
-                        <ContentPresenter x:Name="ContentPresenter"
-                                          Content="{TemplateBinding Content}"
-                                          HorizontalContentAlignment="Center"
-                                          VerticalContentAlignment="Center"
-                                          Foreground="{TemplateBinding Foreground}" />
-                        <VisualStateManager.VisualStateGroups>
-                            <VisualStateGroup x:Name="CommonStates">
-                                <VisualState x:Name="Normal" />
-                                <VisualState x:Name="PointerOver">
-                                    <VisualState.Setters>
-                                        <Setter Target="RootGrid.Background" Value="{ThemeResource ClipsyBg3Brush}" />
-                                        <Setter Target="ContentPresenter.Foreground" Value="{ThemeResource ClipsyTextBrush}" />
-                                    </VisualState.Setters>
-                                </VisualState>
-                                <VisualState x:Name="Pressed">
-                                    <VisualState.Setters>
-                                        <Setter Target="RootGrid.Background" Value="{ThemeResource ClipsyBgActiveBrush}" />
-                                    </VisualState.Setters>
-                                </VisualState>
-                            </VisualStateGroup>
-                        </VisualStateManager.VisualStateGroups>
-                    </Grid>
-                </ControlTemplate>
-            </Setter.Value>
-        </Setter>
-    </Style>
-
-    <Style x:Key="ClipsyCaptionBtnClose" TargetType="Button" BasedOn="{StaticResource ClipsyCaptionBtn}">
-        <Setter Property="Template">
-            <Setter.Value>
-                <ControlTemplate TargetType="Button">
-                    <Grid x:Name="RootGrid" Background="{TemplateBinding Background}">
-                        <ContentPresenter x:Name="ContentPresenter"
-                                          Content="{TemplateBinding Content}"
-                                          HorizontalContentAlignment="Center"
-                                          VerticalContentAlignment="Center"
-                                          Foreground="{TemplateBinding Foreground}" />
-                        <VisualStateManager.VisualStateGroups>
-                            <VisualStateGroup x:Name="CommonStates">
-                                <VisualState x:Name="Normal" />
-                                <VisualState x:Name="PointerOver">
-                                    <VisualState.Setters>
-                                        <Setter Target="RootGrid.Background" Value="{ThemeResource ClipsyDangerBrush}" />
-                                        <Setter Target="ContentPresenter.Foreground" Value="White" />
-                                    </VisualState.Setters>
-                                </VisualState>
-                                <VisualState x:Name="Pressed">
-                                    <VisualState.Setters>
-                                        <Setter Target="RootGrid.Background" Value="{ThemeResource ClipsyDangerHoverBrush}" />
-                                        <Setter Target="ContentPresenter.Foreground" Value="White" />
                                     </VisualState.Setters>
                                 </VisualState>
                             </VisualStateGroup>
@@ -1145,7 +1044,7 @@
         <Setter Property="Background" Value="{ThemeResource ClipsyBgInputBrush}" />
         <Setter Property="BorderBrush" Value="{ThemeResource ClipsyBorderSubtleBrush}" />
         <Setter Property="BorderThickness" Value="1,1,1,2" />
-        <Setter Property="CornerRadius" Value="3" />
+        <Setter Property="CornerRadius" Value="{StaticResource ClipsyRadiusXs}" />
         <Setter Property="Padding" Value="6,1" />
         <Setter Property="MinWidth" Value="20" />
     </Style>

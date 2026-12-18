@@ -32,9 +32,8 @@
                     </LinearGradientBrush>
                 </Border.Background>
             </Border>
-            <Slider x:Name="ValueSlider"
+            <Slider x:Name="ValueSlider" Style="{StaticResource ClipsySlider}"
                     Minimum="0" Maximum="100" Value="100"
-                    StepFrequency="1"
                     IsThumbToolTipEnabled="False"
                     ValueChanged="OnValueSliderChanged"
                     KeyUp="OnValueSliderKeyUp"

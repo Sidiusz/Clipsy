@@ -35,10 +35,8 @@ public sealed partial class SettingsWindow
             TessLangList.Children.Add(CreateTessLangRow(lang));
     }
 
-    private UIElement CreateTessLangRow(TessdataLang lang)
+    private (Grid Row, Button Action, ProgressBar Progress) CreateOcrRow(string name, string size, bool installed)
     {
-        var installed = TessdataService.IsInstalled(lang.Code);
-
         var grid = new Grid { Margin = new Thickness(0, 2, 0, 2), ColumnSpacing = 8 };
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(72, GridUnitType.Pixel) });
@@ -49,7 +47,7 @@ public sealed partial class SettingsWindow
         // automatically, so there's no separate "selected" checkbox.
         var nameBlock = new TextBlock
         {
-            Text = lang.DisplayName,
+            Text = name,
             VerticalAlignment = VerticalAlignment.Center,
             Style = (Style)Application.Current.Resources["ClipsyBody"],
             Opacity = installed ? 1.0 : 0.7,
@@ -58,7 +56,7 @@ public sealed partial class SettingsWindow
 
         var sizeBlock = new TextBlock
         {
-            Text = lang.ApproxSize,
+            Text = size,
             VerticalAlignment = VerticalAlignment.Center,
             HorizontalAlignment = HorizontalAlignment.Right,
             Style = (Style)Application.Current.Resources["ClipsyHelper"],
@@ -77,7 +75,7 @@ public sealed partial class SettingsWindow
 
         var btn = new Button
         {
-            Content = installed ? CreateTessDeleteContent() : Strings.Get("BtnInstall"),
+            Content = installed ? CreateOcrDeleteContent() : Strings.Get("BtnInstall"),
             Style = (Style)Application.Current.Resources["ClipsyButtonGhost"],
             VerticalAlignment = VerticalAlignment.Center,
             HorizontalAlignment = HorizontalAlignment.Stretch,
@@ -89,7 +87,12 @@ public sealed partial class SettingsWindow
         grid.Children.Add(sizeBlock);
         grid.Children.Add(progress);
         grid.Children.Add(btn);
+        return (grid, btn, progress);
+    }
 
+    private UIElement CreateTessLangRow(TessdataLang lang)
+    {
+        var (grid, btn, progress) = CreateOcrRow(lang.DisplayName, lang.ApproxSize, TessdataService.IsInstalled(lang.Code));
         btn.Click += async (_, _) =>
         {
             if (TessdataService.IsInstalled(lang.Code))
@@ -117,7 +120,7 @@ public sealed partial class SettingsWindow
         return grid;
     }
 
-    private StackPanel CreateTessDeleteContent()
+    private StackPanel CreateOcrDeleteContent()
     {
         var panel = new StackPanel
         {
@@ -201,57 +204,7 @@ public sealed partial class SettingsWindow
 
     private UIElement CreatePpOcrModelRow(PpOcrV5RecognizerSpec model)
     {
-        bool installed = PpOcrV5Service.IsModelInstalled(model.Key);
-
-        var grid = new Grid { Margin = new Thickness(0, 2, 0, 2), ColumnSpacing = 8 };
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(72, GridUnitType.Pixel) });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(92, GridUnitType.Pixel) });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(128, GridUnitType.Pixel) });
-
-        var nameBlock = new TextBlock
-        {
-            Text = model.DisplayName,
-            VerticalAlignment = VerticalAlignment.Center,
-            Style = (Style)Application.Current.Resources["ClipsyBody"],
-            Opacity = installed ? 1.0 : 0.7,
-        };
-        Grid.SetColumn(nameBlock, 0);
-
-        var sizeBlock = new TextBlock
-        {
-            Text = model.ApproxSize,
-            VerticalAlignment = VerticalAlignment.Center,
-            HorizontalAlignment = HorizontalAlignment.Right,
-            Style = (Style)Application.Current.Resources["ClipsyHelper"],
-        };
-        Grid.SetColumn(sizeBlock, 1);
-
-        var progress = new ProgressBar
-        {
-            Minimum = 0, Maximum = 100, Value = 0,
-            Width = 84,
-            Visibility = Visibility.Collapsed,
-            VerticalAlignment = VerticalAlignment.Center,
-            HorizontalAlignment = HorizontalAlignment.Center,
-        };
-        Grid.SetColumn(progress, 2);
-
-        var btn = new Button
-        {
-            Content = installed ? CreateTessDeleteContent() : Strings.Get("BtnInstall"),
-            Style = (Style)Application.Current.Resources["ClipsyButtonGhost"],
-            VerticalAlignment = VerticalAlignment.Center,
-            HorizontalAlignment = HorizontalAlignment.Stretch,
-            HorizontalContentAlignment = HorizontalAlignment.Center,
-        };
-        Grid.SetColumn(btn, 3);
-
-        grid.Children.Add(nameBlock);
-        grid.Children.Add(sizeBlock);
-        grid.Children.Add(progress);
-        grid.Children.Add(btn);
-
+        var (grid, btn, progress) = CreateOcrRow(model.DisplayName, model.ApproxSize, PpOcrV5Service.IsModelInstalled(model.Key));
         btn.Click += async (_, _) =>
         {
             if (PpOcrV5Service.IsModelInstalled(model.Key))

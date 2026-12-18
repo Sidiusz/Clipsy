@@ -47,6 +47,16 @@ public static class ThemeService
         element.RequestedTheme = ResolveTheme(SettingsService.Instance.Settings.Theme);
     }
 
+    // Resolve on the UI thread when the native overlay is created, outside WM_PAINT.
+    internal static System.Drawing.Color OverlayAccent
+    {
+        get
+        {
+            var color = ((Microsoft.UI.Xaml.Media.SolidColorBrush)GetBrush("ClipsyAccentBrush")).Color;
+            return System.Drawing.Color.FromArgb(color.A, color.R, color.G, color.B);
+        }
+    }
+
     /// <summary>Theme-aware brush lookup for code-behind: pass the element whose
     /// actual theme should win (app resources resolve against the app theme).</summary>
     public static Microsoft.UI.Xaml.Media.Brush GetBrush(string key, FrameworkElement? context = null)

@@ -7,8 +7,8 @@ using System.Runtime.InteropServices;
 namespace Clipsy.Services;
 
 /// <summary>Layered overlay shown while the recording region is unlocked: same
-/// blue rect + 8 handles as capture selection; 1/255 bg absorbs interior clicks.</summary>
-public sealed class Win32ResizeOverlay
+/// accent border + 8 handles as capture selection; 1/255 bg absorbs interior clicks.</summary>
+public sealed class Win32ResizeOverlay(System.Drawing.Color accent)
 {
     private const int MinSize = 64;
     // Scaled to the region's monitor DPI in Create, so handles stay grabbable at 150-200%.
@@ -17,8 +17,6 @@ public sealed class Win32ResizeOverlay
     // Window is enlarged by HandleMargin on each side so that handles centered
     // on the region's corners are not clipped by the window edge.
     private int HandleMargin = 8;
-    private static readonly System.Drawing.Color AccentBlue =
-        System.Drawing.Color.FromArgb(0xFF, 0xE8, 0x7D, 0x0D); // ClipsyAccent #E87D0D
 
     private IntPtr _hwnd;
     private bool _created;
@@ -174,7 +172,7 @@ public sealed class Win32ResizeOverlay
         _g.CompositingMode = CompositingMode.SourceOver;
 
         // Selection rectangle border.
-        using (var pen = new Pen(AccentBlue, BorderThickness))
+        using (var pen = new Pen(accent, BorderThickness))
         {
             float half = BorderThickness / 2f;
             _g.DrawRectangle(pen,
@@ -205,7 +203,7 @@ public sealed class Win32ResizeOverlay
     {
         var rect = new RectangleF(cx - HandleSize / 2f, cy - HandleSize / 2f, HandleSize, HandleSize);
         using var fill = new SolidBrush(System.Drawing.Color.White);
-        using var stroke = new Pen(AccentBlue, 1f);
+        using var stroke = new Pen(accent, 1f);
         g.FillRectangle(fill, rect);
         g.DrawRectangle(stroke, rect.X, rect.Y, rect.Width, rect.Height);
     }

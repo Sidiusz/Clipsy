@@ -1,4 +1,6 @@
 using System.Linq;
+using System.Net;
+using System.Net.Http;
 using Clipsy.Services;
 using Xunit;
 
@@ -6,6 +8,87 @@ namespace Clipsy.Tests;
 
 public class TranslationTests
 {
+    [Theory]
+    [InlineData("Hello", "en", "en", "ru")]
+    [InlineData("123", "en", "ru", "en")]
+    [InlineData("Привет", "ru", "ru", "en")]
+    public async Task MyMemoryFirstRequestUsesTheSameDirectionAsSwappingTwice(
+        string text, string ui, string expectedFrom, string expectedTo)
+    {
+        var calls = new List<(string From, string To)>();
+        await TranslationService.TranslateAsync(text, "auto", ui, "MyMemory",
+            (_, _, from, to, _) =>
+            {
+                calls.Add((from, to));
+                return Task.FromResult(new TranslationResult("OK"));
+            }, TimeSpan.FromSeconds(1));
+
+        var first = Assert.Single(calls);
+        Assert.Equal((expectedFrom, expectedTo), first);
+        var swapped = TranslationService.SwapLanguages("auto", "ui", ui, text, null, "MyMemory");
+        Assert.Equal(first, TranslationService.SwapLanguages(swapped.From, swapped.To, ui, text, null, "MyMemory"));
+    }
+
+    private sealed class BingHandler(params HttpStatusCode[] responses) : HttpMessageHandler
+    {
+        public int Pages { get; private set; }
+        public List<string> Posts { get; } = [];
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            if (request.Method == HttpMethod.Get)
+            {
+                Pages++;
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent($"IG:\"abc\" data-iid=\"abc\" params_AbusePreventionHelper = [123,\"token{Pages}\"]")
+                };
+            }
+            Posts.Add(await request.Content!.ReadAsStringAsync(ct));
+            return new HttpResponseMessage(responses[Posts.Count - 1])
+            {
+                Content = new StringContent("""[{"translations":[{"text":"Привет"}]}]""")
+            };
+        }
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.Unauthorized)]
+    [InlineData(HttpStatusCode.Forbidden)]
+    public async Task BingRefreshesRejectedSessionWithoutSwappingLanguages(HttpStatusCode rejected)
+    {
+        var handler = new BingHandler(rejected, HttpStatusCode.OK);
+        using var client = new HttpClient(handler);
+        var result = await new BingTranslator(client).TranslateAsync("Hello", "en", "ru", default);
+        Assert.Equal("Привет", result.Text);
+        Assert.Equal(2, handler.Pages);
+        Assert.Equal(2, handler.Posts.Count);
+        Assert.Contains("token=token1", handler.Posts[0]);
+        Assert.Equal(handler.Posts[0].Replace("token1", "token2"), handler.Posts[1]);
+    }
+
+    [Fact]
+    public async Task BingStopsAfterOneRefreshAndDiscardsRejectedToken()
+    {
+        var handler = new BingHandler(HttpStatusCode.Unauthorized, HttpStatusCode.Unauthorized, HttpStatusCode.OK);
+        using var client = new HttpClient(handler);
+        var bing = new BingTranslator(client);
+        Assert.Equal("TranslateUnavailable", (await bing.TranslateAsync("Hello", "en", "ru", default)).ErrorKey);
+        Assert.Equal(2, handler.Posts.Count);
+        Assert.Equal("Привет", (await bing.TranslateAsync("Hello", "en", "ru", default)).Text);
+        Assert.Contains("token=token3", handler.Posts[2]);
+    }
+
+    [Fact]
+    public async Task BingDoesNotRetryQuotaErrors()
+    {
+        var handler = new BingHandler(HttpStatusCode.TooManyRequests);
+        using var client = new HttpClient(handler);
+        var result = await new BingTranslator(client).TranslateAsync("Hello", "en", "ru", default);
+        Assert.Equal("TranslateQuota", result.ErrorKey);
+        Assert.Single(handler.Posts);
+    }
+
     [Fact]
     public void ManualAlternativesPreferGoogleAndExcludeSelectedService()
     {

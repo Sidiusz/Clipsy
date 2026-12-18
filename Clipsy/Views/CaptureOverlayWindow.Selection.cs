@@ -4,7 +4,6 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Windows.Foundation;
-using Windows.UI;
 using Point = Windows.Foundation.Point;
 using Rect = Windows.Foundation.Rect;
 
@@ -16,6 +15,7 @@ public sealed partial class CaptureOverlayWindow
 
     private void BuildHandles()
     {
+        var accent = ThemeService.GetBrush("ClipsyAccentBrush");
         for (int i = 0; i < 8; i++)
         {
             var r = new Microsoft.UI.Xaml.Shapes.Rectangle
@@ -23,7 +23,7 @@ public sealed partial class CaptureOverlayWindow
                 Width = HandleSize,
                 Height = HandleSize,
                 Fill = new SolidColorBrush(Microsoft.UI.Colors.White),
-                Stroke = new SolidColorBrush(Color.FromArgb(0xFF, 0xE8, 0x7D, 0x0D)),
+                Stroke = accent,
                 StrokeThickness = 1,
                 Visibility = Visibility.Collapsed,
                 IsHitTestVisible = false,

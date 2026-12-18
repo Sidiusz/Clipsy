@@ -121,7 +121,7 @@ public sealed class RecordingController
         PrepareSession();
         if (!quick)
         {
-            _border = new Win32BorderOverlay();
+            _border = new Win32BorderOverlay(ThemeService.OverlayAccent);
             _border.Create(x, y, w, h);
             ShowHud(x, y, w, h, windowMode: false);
         }
@@ -429,7 +429,7 @@ public sealed class RecordingController
                 if (_resizeWin == null)
                 {
                     // The video's frame size is fixed, so resizing keeps its shape.
-                    _resizeWin = new Win32ResizeOverlay { AspectRatio = _aspect };
+                    _resizeWin = new Win32ResizeOverlay(ThemeService.OverlayAccent) { AspectRatio = _aspect };
                     _resizeWin.RegionChanged += ApplyRegionChange;
                     _resizeWin.DragFinished += MoveRegionFollowers;
                     _resizeWin.Create(_x, _y, _w, _h);

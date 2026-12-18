@@ -4,7 +4,7 @@ using System.Runtime.InteropServices;
 namespace Clipsy.Services;
 
 /// <summary>Pure Win32 overlay drawing the recording region border (no WinUI artifacts).</summary>
-public class Win32BorderOverlay
+public class Win32BorderOverlay(System.Drawing.Color accent)
 {
     private IntPtr _hwnd;
     private bool _created;
@@ -112,7 +112,7 @@ public class Win32BorderOverlay
                 FillRect(hdc, ref bgRc, _magentaBrush);
 
                 int width = Math.Max(2, (int)Math.Round(2 * GetDpiForWindow(hwnd) / 96.0));
-                var pen = CreatePen(PS_SOLID, width, RGB(232, 125, 13)); // ClipsyAccent #E87D0D
+                var pen = CreatePen(PS_SOLID, width, RGB(accent.R, accent.G, accent.B));
                 var oldPen = SelectObject(hdc, pen);
                 MoveToEx(hdc, 0, 0, IntPtr.Zero);
                 LineTo(hdc, _w - 1, 0);

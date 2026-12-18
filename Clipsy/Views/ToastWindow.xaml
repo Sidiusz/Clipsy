@@ -54,23 +54,19 @@
                                 VerticalAlignment="Center"
                                 Margin="8,0,0,0">
                         <Button x:Name="Action3Btn"
-                                Style="{StaticResource ClipsyButtonGhost}"
-                                Width="28" Height="28" Padding="0"
+                                Style="{StaticResource ClipsyToastButton}"
                                 Visibility="Collapsed"
                                 Click="OnAction3Click" />
                         <Button x:Name="Action1Btn"
-                                Style="{StaticResource ClipsyButtonGhost}"
-                                Width="28" Height="28" Padding="0"
+                                Style="{StaticResource ClipsyToastButton}"
                                 Visibility="Collapsed"
                                 Click="OnAction1Click" />
                         <Button x:Name="Action2Btn"
-                                Style="{StaticResource ClipsyButtonGhost}"
-                                Width="28" Height="28" Padding="0"
+                                Style="{StaticResource ClipsyToastButton}"
                                 Visibility="Collapsed"
                                 Click="OnAction2Click" />
                         <Button x:Name="CloseBtn"
-                                Style="{StaticResource ClipsyButtonGhost}"
-                                Width="28" Height="28" Padding="0"
+                                Style="{StaticResource ClipsyToastButton}"
                                 Click="OnCloseClick">
                             <FontIcon Glyph="&#xE711;" FontSize="10" />
                         </Button>

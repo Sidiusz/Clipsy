@@ -225,26 +225,43 @@ public sealed partial class CaptureOverlayWindow
 
         OcrTextBox.Text = OcrTextLayout.BuildText(words);
         OcrToolbar.Visibility = Visibility.Collapsed;
+        _ocrPanelsMoved = false;
         OcrPanelsContainer.Visibility = Visibility.Visible;
         PositionOcrPanelsContainer();
         SetOcrButtonsEnabled(true);
+    }
+
+    private bool _ocrPanelsMoved;
+
+    private void OnOcrPanelsSizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (_inOcrMode && OcrPanelsContainer.Visibility == Visibility.Visible)
+            PositionOcrPanelsContainer();
     }
 
     private void PositionOcrPanelsContainer()
     {
         OcrPanelsContainer.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
         var sz = OcrPanelsContainer.DesiredSize;
-        double rootW = RootGrid.ActualWidth;
-        double rootH = RootGrid.ActualHeight;
-        double tx = Canvas.GetLeft(OcrToolbar);
-        double ty = Canvas.GetTop(OcrToolbar) + OcrToolbar.DesiredSize.Height + 8;
-        if (ty + sz.Height > rootH - 8)
+        double tx = _ocrPanelsMoved ? Canvas.GetLeft(OcrPanelsContainer) : Canvas.GetLeft(OcrToolbar);
+        double ty = _ocrPanelsMoved ? Canvas.GetTop(OcrPanelsContainer)
+            : Canvas.GetTop(OcrToolbar) + OcrToolbar.DesiredSize.Height + 8;
+        var anchor = _ocrPanelsMoved ? new Point(tx, ty)
+            : new Point(_selectionRect.X + _selectionRect.Width / 2, _selectionRect.Y + _selectionRect.Height / 2);
+        var bounds = _frame.Monitors.Select(m => ToRoot(m.Bounds)).FirstOrDefault(r => r.Contains(anchor));
+        if (bounds.Width <= 0) bounds = new Rect(0, 0, RootGrid.ActualWidth, RootGrid.ActualHeight);
+        tx = Math.Clamp(tx, bounds.Left + 8, Math.Max(bounds.Left + 8, bounds.Right - sz.Width - 8));
+        if (!_ocrPanelsMoved)
         {
-            ty = _selectionRect.Y - sz.Height - 12;
-            if (ty < 8) ty = 8;
+            double rx = Canvas.GetLeft(RightToolbar), ry = Canvas.GetTop(RightToolbar);
+            if (RightToolbar.Visibility == Visibility.Visible &&
+                RectsIntersect(tx, ty, sz.Width, sz.Height, rx, ry, RightToolbar.ActualWidth, RightToolbar.ActualHeight))
+                ty = ry + RightToolbar.ActualHeight + 8;
+            double above = _selectionRect.Y - sz.Height - 12;
+            if (ty + sz.Height > bounds.Bottom - 8 && above >= bounds.Top + 8)
+                ty = above;
         }
-        if (tx + sz.Width > rootW - 8) tx = rootW - sz.Width - 8;
-        if (tx < 8) tx = 8;
+        ty = Math.Clamp(ty, bounds.Top + 8, Math.Max(bounds.Top + 8, bounds.Bottom - sz.Height - 8));
         Canvas.SetLeft(OcrPanelsContainer, tx);
         Canvas.SetTop(OcrPanelsContainer, ty);
     }
@@ -341,7 +358,7 @@ public sealed partial class CaptureOverlayWindow
         TranslateServiceBtn.Content = TranslationService.DisplayName(service);
         TranslateSwitchBtn.Visibility = Visibility.Collapsed;
         _suggestedTranslateService = null;
-        TranslatePanel.Width = OcrTextPanel.ActualWidth;
+        TranslatePanel.Width = Math.Max(TranslatePanel.MinWidth, OcrTextPanel.ActualWidth);
         TranslatePanel.Visibility = Visibility.Visible;
         UpdateTranslateButtons();
 
@@ -349,6 +366,7 @@ public sealed partial class CaptureOverlayWindow
         string to   = cfg.TranslateTo == "ui" ? Strings.Lang : cfg.TranslateTo;
 
         var cts = _translateCts = new System.Threading.CancellationTokenSource();
+        long started = Environment.TickCount64;
         TranslationResult result;
         try
         {
@@ -370,6 +388,8 @@ public sealed partial class CaptureOverlayWindow
         }
         // A slower earlier request (language switched meanwhile) must not overwrite the newer one.
         if (run != _translateRun || !_inOcrMode) return;
+        Diagnostics.LogInBackground($"OCR translation #{run}: {service} {from}->{to}, " +
+            $"{result.ErrorKey ?? "ok"} in {Environment.TickCount64 - started}ms");
         ShowTranslationResult(result, service);
     }
 
@@ -477,7 +497,7 @@ public sealed partial class CaptureOverlayWindow
     {
         var s = SettingsService.Instance.Settings;
         string source = _lastTranslateSource ?? OcrTextBox.Text;
-        var pair = TranslationService.SwapLanguages(s.TranslateFrom, s.TranslateTo, Strings.Lang, source, _lastTranslation);
+        var pair = TranslationService.SwapLanguages(s.TranslateFrom, s.TranslateTo, Strings.Lang, source, _lastTranslation, s.TranslateService);
         s.TranslateFrom = pair.From;
         s.TranslateTo = pair.To;
         _lastTranslation = null;
@@ -542,6 +562,7 @@ public sealed partial class CaptureOverlayWindow
     private void OnOcrPanelDragMove(object sender, PointerRoutedEventArgs e)
     {
         if (!_ocrPanelDragging) return;
+        _ocrPanelsMoved = true;
         var pos = e.GetCurrentPoint(OverlayLayer).Position;
         double x = pos.X - _ocrPanelDragOffset.X;
         double y = pos.Y - _ocrPanelDragOffset.Y;

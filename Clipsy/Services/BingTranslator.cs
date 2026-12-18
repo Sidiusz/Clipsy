@@ -11,14 +11,14 @@ namespace Clipsy.Services;
 
 /// <summary>Microsoft Translator through Bing's web translator: no API key, but it needs the
 /// session token embedded in the translator page, which expires after about an hour.</summary>
-internal static partial class BingTranslator
+internal sealed partial class BingTranslator(HttpClient http)
 {
     private const string PageUrl = "https://www.bing.com/translator";
     private static readonly TimeSpan TokenLifetime = TimeSpan.FromMinutes(50);
-    private static readonly SemaphoreSlim _sessionGate = new(1, 1);
-    private static readonly HttpClient _http = CreateClient();
-    private static Session? _session;
-    private static int _requestCount;
+    internal static BingTranslator Shared { get; } = new(CreateClient());
+    private readonly SemaphoreSlim _sessionGate = new(1, 1);
+    private Session? _session;
+    private int _requestCount;
 
     private sealed record Session(string Ig, string Iid, string Key, string Token, DateTime ExpiresUtc);
 
@@ -32,11 +32,12 @@ internal static partial class BingTranslator
         return c;
     }
 
-    public static async Task<TranslationResult> TranslateAsync(string text, string from, string to, CancellationToken ct)
+    public async Task<TranslationResult> TranslateAsync(string text, string from, string to, CancellationToken ct)
     {
         for (int attempt = 0; attempt < 2; attempt++)
         {
-            var session = await GetSessionAsync(forceRefresh: attempt > 0, ct);
+            ct.ThrowIfCancellationRequested();
+            var session = await GetSessionAsync(ct);
             if (session == null) return new TranslationResult(null, "TranslateUnavailable");
 
             var url = $"https://www.bing.com/ttranslatev3?isVertical=1&IG={session.Ig}&IID={session.Iid}.{Interlocked.Increment(ref _requestCount)}";
@@ -48,8 +49,14 @@ internal static partial class BingTranslator
                 ["token"] = session.Token,
                 ["key"] = session.Key,
             });
-            using var response = await _http.PostAsync(url, content, ct);
+            using var response = await http.PostAsync(url, content, ct);
             if (response.StatusCode == HttpStatusCode.TooManyRequests) return new TranslationResult(null, "TranslateQuota");
+            // Bing can reject the token at the HTTP layer instead of returning JSON.
+            if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
+            {
+                Invalidate(session, (int)response.StatusCode, attempt);
+                continue;
+            }
             response.EnsureSuccessStatusCode();
             using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
             var root = doc.RootElement;
@@ -66,20 +73,25 @@ internal static partial class BingTranslator
             int status = root.ValueKind == JsonValueKind.Object && root.TryGetProperty("statusCode", out var sc) && sc.ValueKind == JsonValueKind.Number
                 ? sc.GetInt32() : 0;
             if (status == 429) return new TranslationResult(null, "TranslateQuota");
-            Diagnostics.Log($"Bing translate status {status}, attempt {attempt + 1}");
+            Invalidate(session, status, attempt);
         }
         return new TranslationResult(null, "TranslateUnavailable");
     }
 
-    private static async Task<Session?> GetSessionAsync(bool forceRefresh, CancellationToken ct)
+    private void Invalidate(Session session, int status, int attempt)
     {
-        var current = _session;
-        if (!forceRefresh && current != null && current.ExpiresUtc > DateTime.UtcNow) return current;
+        // A late response must not discard a newer request's session.
+        Interlocked.CompareExchange(ref _session, null, session);
+        Diagnostics.Log($"Bing translate status {status}, attempt {attempt + 1}");
+    }
+
+    private async Task<Session?> GetSessionAsync(CancellationToken ct)
+    {
         await _sessionGate.WaitAsync(ct);
         try
         {
-            if (!forceRefresh && _session is { } fresh && fresh.ExpiresUtc > DateTime.UtcNow) return fresh;
-            var html = await _http.GetStringAsync(PageUrl, ct);
+            if (_session is { } fresh && fresh.ExpiresUtc > DateTime.UtcNow) return fresh;
+            var html = await http.GetStringAsync(PageUrl, ct);
             var ig = IgRegex().Match(html);
             var iid = IidRegex().Match(html);
             var ab = AbuseRegex().Match(html);
@@ -89,9 +101,8 @@ internal static partial class BingTranslator
                 _session = null;
                 return null;
             }
-            _session = new Session(ig.Groups[1].Value, iid.Groups[1].Value, ab.Groups[1].Value, ab.Groups[2].Value,
+            return _session = new Session(ig.Groups[1].Value, iid.Groups[1].Value, ab.Groups[1].Value, ab.Groups[2].Value,
                 DateTime.UtcNow + TokenLifetime);
-            return _session;
         }
         finally { _sessionGate.Release(); }
     }

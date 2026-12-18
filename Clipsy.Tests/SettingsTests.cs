@@ -229,6 +229,21 @@ public sealed class SettingsTests : IDisposable
     }
 
     [Fact]
+    public void TranslationLanguagesAreValidBeforeOpeningTheOverlay()
+    {
+        Directory.CreateDirectory(_dir);
+        var path = Path.Combine(_dir, "settings.json");
+        File.WriteAllText(path, """{"TranslateFrom":" EN ","TranslateTo":"zh-cn"}""");
+        var settings = new SettingsService(_dir).Settings;
+        Assert.Equal("en", settings.TranslateFrom);
+        Assert.Equal("zh-CN", settings.TranslateTo);
+        File.WriteAllText(path, """{"TranslateFrom":"","TranslateTo":"auto"}""");
+        settings = new SettingsService(_dir).Settings;
+        Assert.Equal("auto", settings.TranslateFrom);
+        Assert.Equal("ui", settings.TranslateTo);
+    }
+
+    [Fact]
     public void GoogleIsTheDefaultForNewOrMissingTranslationSettings()
     {
         Assert.Equal("Google", new SettingsService(_dir).Settings.TranslateService);

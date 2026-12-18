@@ -4,6 +4,12 @@ Detailed notes for every release (English and Russian) are in
 [`.github/release-notes/`](.github/release-notes/) and on the
 [Releases](https://github.com/Sidiusz/Clipsy/releases) page; the in-app changelog shows the same text.
 
+## 1.1.4
+
+Direct NVIDIA NVENC encoding for H.264 and H.265, smoother high-resolution recordings under heavy
+GPU load, and fixes for saving recordings, translation and Settings.
+See [1.1.4.md](.github/release-notes/1.1.4.md).
+
 ## 1.1.3
 
 Google Translate by default, translation service selection and language swapping in the translation

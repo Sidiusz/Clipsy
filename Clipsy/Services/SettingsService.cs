@@ -290,6 +290,8 @@ public sealed class SettingsService
         s.Theme = OneOf(s.Theme, "auto", "auto", "dark", "light");
         s.OcrEngine = OneOf(s.OcrEngine, "PPOCRv5", "WinRT", "Tesseract", "PPOCRv5");
         s.TranslateService = TranslationService.NormalizeService(s.TranslateService);
+        s.TranslateFrom = TranslationService.NormalizeLanguage(s.TranslateFrom, "auto");
+        s.TranslateTo = TranslationService.NormalizeLanguage(s.TranslateTo, "ui");
         s.ScreenshotFormat = OneOf(s.ScreenshotFormat, "png", "png", "jpg", "webp");
         s.VideoFormat = OneOf(s.VideoFormat, "mp4", "mp4", "avi", "mkv", "gif");
         s.VideoCodec = OneOf(s.VideoCodec, "H.264", "H.264", "H.265", "VP9", "AV1");

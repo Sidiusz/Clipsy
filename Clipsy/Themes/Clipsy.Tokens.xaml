@@ -315,6 +315,7 @@
     <x:Double x:Key="ClipsyToolButtonSize">32</x:Double>
     <x:Double x:Key="ClipsyToolGlyphSize">16</x:Double>
     <x:Double x:Key="ClipsyControlHeight">30</x:Double>
-    <x:Double x:Key="ClipsyControlHeightSm">26</x:Double>
+    <x:Double x:Key="ClipsyToastButtonSize">28</x:Double>
+    <x:Double x:Key="ClipsyFooterButtonMinWidth">120</x:Double>
 
 </ResourceDictionary>

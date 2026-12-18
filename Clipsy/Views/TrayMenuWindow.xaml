@@ -41,8 +41,7 @@
                        Fill="{ThemeResource ClipsyBorderBrush}" Opacity="0.7"/>
 
             <!-- ── Capture screen ── -->
-            <Grid x:Name="CaptureRow" Height="34" Margin="0,1" CornerRadius="6"
-                  Background="Transparent"
+            <Grid x:Name="CaptureRow" Style="{StaticResource ClipsyTrayRow}"
                   Tapped="OnCaptureClick"
                   PointerEntered="OnItemPointerEntered" PointerExited="OnItemPointerExited"
                   PointerPressed="OnItemPointerPressed" PointerReleased="OnItemPointerReleased">
@@ -51,13 +50,9 @@
                     <ColumnDefinition Width="*"/>
                     <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
-                <FontIcon x:Name="CaptureIcon" Glyph="&#xE722;" FontSize="15"
-                          Foreground="{ThemeResource ClipsyText2Brush}"
-                          HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                <FontIcon x:Name="CaptureIcon" Glyph="&#xE722;" Style="{StaticResource ClipsyTrayIcon}" />
                 <TextBlock x:Name="CaptureTxt" Grid.Column="1" Text="Capture screen"
-                           FontSize="13" Foreground="{ThemeResource ClipsyTextBrush}"
-                           FontFamily="{StaticResource ClipsyFontFamily}"
-                           VerticalAlignment="Center"/>
+                           Style="{StaticResource ClipsyTrayText}" />
                 <TextBlock x:Name="CaptureShortcut" Grid.Column="2" Text="PrtSc"
                            FontSize="11" Foreground="{ThemeResource ClipsyText3Brush}"
                            FontFamily="{StaticResource ClipsyFontFamily}"
@@ -65,8 +60,7 @@
             </Grid>
 
             <!-- ── Open screenshots folder ── -->
-            <Grid x:Name="ScreenshotsFolderRow" Height="34" Margin="0,1" CornerRadius="6"
-                  Background="Transparent"
+            <Grid x:Name="ScreenshotsFolderRow" Style="{StaticResource ClipsyTrayRow}"
                   Tapped="OnOpenScreenshotsFolderClick"
                   PointerEntered="OnItemPointerEntered" PointerExited="OnItemPointerExited"
                   PointerPressed="OnItemPointerPressed" PointerReleased="OnItemPointerReleased">
@@ -74,18 +68,13 @@
                     <ColumnDefinition Width="36"/>
                     <ColumnDefinition Width="*"/>
                 </Grid.ColumnDefinitions>
-                <FontIcon x:Name="ScreenshotsFolderIcon" Glyph="&#xE8B7;" FontSize="15"
-                          Foreground="{ThemeResource ClipsyText2Brush}"
-                          HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                <FontIcon x:Name="ScreenshotsFolderIcon" Glyph="&#xE8B7;" Style="{StaticResource ClipsyTrayIcon}" />
                 <TextBlock x:Name="ScreenshotsFolderTxt" Grid.Column="1"
-                           FontSize="13" Foreground="{ThemeResource ClipsyTextBrush}"
-                           FontFamily="{StaticResource ClipsyFontFamily}"
-                           VerticalAlignment="Center"/>
+                           Style="{StaticResource ClipsyTrayText}" />
             </Grid>
 
             <!-- ── Open videos folder ── -->
-            <Grid x:Name="VideoFolderRow" Height="34" Margin="0,1" CornerRadius="6"
-                  Background="Transparent"
+            <Grid x:Name="VideoFolderRow" Style="{StaticResource ClipsyTrayRow}"
                   Tapped="OnOpenVideoFolderClick"
                   PointerEntered="OnItemPointerEntered" PointerExited="OnItemPointerExited"
                   PointerPressed="OnItemPointerPressed" PointerReleased="OnItemPointerReleased">
@@ -93,13 +82,9 @@
                     <ColumnDefinition Width="36"/>
                     <ColumnDefinition Width="*"/>
                 </Grid.ColumnDefinitions>
-                <FontIcon x:Name="VideoFolderIcon" Glyph="&#xE8B2;" FontSize="15"
-                          Foreground="{ThemeResource ClipsyText2Brush}"
-                          HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                <FontIcon x:Name="VideoFolderIcon" Glyph="&#xE8B2;" Style="{StaticResource ClipsyTrayIcon}" />
                 <TextBlock x:Name="VideoFolderTxt" Grid.Column="1"
-                           FontSize="13" Foreground="{ThemeResource ClipsyTextBrush}"
-                           FontFamily="{StaticResource ClipsyFontFamily}"
-                           VerticalAlignment="Center"/>
+                           Style="{StaticResource ClipsyTrayText}" />
             </Grid>
 
             <!-- ── Separator 2 ── -->
@@ -107,8 +92,7 @@
                        Fill="{ThemeResource ClipsyBorderBrush}" Opacity="0.7"/>
 
             <!-- ── Settings ── -->
-            <Grid x:Name="SettingsRow" Height="34" Margin="0,1" CornerRadius="6"
-                  Background="Transparent"
+            <Grid x:Name="SettingsRow" Style="{StaticResource ClipsyTrayRow}"
                   Tapped="OnSettingsClick"
                   PointerEntered="OnItemPointerEntered" PointerExited="OnItemPointerExited"
                   PointerPressed="OnItemPointerPressed" PointerReleased="OnItemPointerReleased">
@@ -116,13 +100,9 @@
                     <ColumnDefinition Width="36"/>
                     <ColumnDefinition Width="*"/>
                 </Grid.ColumnDefinitions>
-                <FontIcon x:Name="SettingsIcon" Glyph="&#xE713;" FontSize="15"
-                          Foreground="{ThemeResource ClipsyText2Brush}"
-                          HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                <FontIcon x:Name="SettingsIcon" Glyph="&#xE713;" Style="{StaticResource ClipsyTrayIcon}" />
                 <TextBlock x:Name="SettingsTxt" Grid.Column="1" Text="Settings"
-                           FontSize="13" Foreground="{ThemeResource ClipsyTextBrush}"
-                           FontFamily="{StaticResource ClipsyFontFamily}"
-                           VerticalAlignment="Center"/>
+                           Style="{StaticResource ClipsyTrayText}" />
             </Grid>
 
             <!-- ── Separator 3 ── -->
@@ -130,8 +110,7 @@
                        Fill="{ThemeResource ClipsyBorderBrush}" Opacity="0.7"/>
 
             <!-- ── Exit ── -->
-            <Grid x:Name="ExitRow" Height="34" Margin="0,1,0,2" CornerRadius="6"
-                  Background="Transparent"
+            <Grid x:Name="ExitRow" Style="{StaticResource ClipsyTrayRow}" Margin="0,1,0,2"
                   Tapped="OnExitClick"
                   PointerEntered="OnItemPointerEntered" PointerExited="OnItemPointerExited"
                   PointerPressed="OnItemPointerPressed" PointerReleased="OnItemPointerReleased">
@@ -139,13 +118,9 @@
                     <ColumnDefinition Width="36"/>
                     <ColumnDefinition Width="*"/>
                 </Grid.ColumnDefinitions>
-                <FontIcon x:Name="ExitIcon" Glyph="&#xE711;" FontSize="15"
-                          Foreground="{ThemeResource ClipsyText2Brush}"
-                          HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                <FontIcon x:Name="ExitIcon" Glyph="&#xE711;" Style="{StaticResource ClipsyTrayIcon}" />
                 <TextBlock x:Name="ExitTxt" Grid.Column="1" Text="Exit"
-                           FontSize="13" Foreground="{ThemeResource ClipsyTextBrush}"
-                           FontFamily="{StaticResource ClipsyFontFamily}"
-                           VerticalAlignment="Center"/>
+                           Style="{StaticResource ClipsyTrayText}" />
             </Grid>
 
         </StackPanel>
