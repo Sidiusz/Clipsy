@@ -102,11 +102,11 @@ public static class CaptureOverlayHost
                 // Alongside the screenshot: the list is for the menu only and must not delay the frame.
                 var windows = System.Threading.Tasks.Task.Run(WindowTargets.VisibleInZOrder);
                 var frame = _freeze.Capture();
-                long frameMs = sw.ElapsedMilliseconds;
+                double frameMs = sw.Elapsed.TotalMilliseconds;
                 try { frame.Windows = windows.GetAwaiter().GetResult(); }
                 catch (Exception ex) { Diagnostics.LogInBackground($"Window list failed: {ex.Message}"); }
                 long captureMs = sw.ElapsedMilliseconds;
-                _lastStages = $"frame={frameMs}ms {ModernScreenCaptureService.LastStages}";
+                _lastStages = $"frame={frameMs:F3}ms api={frame.Backend} {frame.CaptureStages}";
                 var dq = _dispatcher;
                 long enqueuedTick = Environment.TickCount64;
                 // High priority: jump ahead of queued toast/layout work so the overlay appears first.

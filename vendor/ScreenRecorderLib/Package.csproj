@@ -2,9 +2,9 @@
   <PropertyGroup>
     <TargetFramework>net8.0</TargetFramework>
     <PackageId>ScreenRecorderLib</PackageId>
-    <Version>6.6.0-clipsy.24</Version>
+    <Version>6.6.0-clipsy.32</Version>
     <Authors>Sverre Skodje</Authors>
-    <Description>ScreenRecorderLib 6.6.0 with Clipsy capture interval and frame pacing patches.</Description>
+    <Description>ScreenRecorderLib 6.6.0 with Clipsy.Capture for D3D11 display capture and frame pacing fixes.</Description>
     <PackageLicenseFile>LICENSE</PackageLicenseFile>
     <PackageReadmeFile>README.md</PackageReadmeFile>
     <IncludeBuildOutput>false</IncludeBuildOutput>
@@ -18,5 +18,7 @@
     <None Include="ScreenRecorderLib.targets" Pack="true" PackagePath="build" />
     <None Include="$(NativeRecorderSourceDirectory)\ScreenRecorderLib\bin\x64\Release\ScreenRecorderLib.dll" Pack="true" PackagePath="build/x64" />
     <None Include="$(NativeRecorderSourceDirectory)\ScreenRecorderLib\bin\ARM64\Release\ScreenRecorderLib.dll" Pack="true" PackagePath="build/ARM64" />
+    <None Include="$(NativeRecorderSourceDirectory)\ScreenRecorderLib\bin\x64\Release\Clipsy.Capture.dll" Pack="true" PackagePath="build/x64" />
+    <None Include="$(NativeRecorderSourceDirectory)\ScreenRecorderLib\bin\ARM64\Release\Clipsy.Capture.dll" Pack="true" PackagePath="build/ARM64" />
   </ItemGroup>
 </Project>

@@ -44,23 +44,37 @@ public sealed class RecordingService : IDisposable
     private string _summary = string.Empty;
 
     public bool UsesGraphicsCapture { get; private set; }
-    private RecorderApi DisplayApi => UsesGraphicsCapture ? RecorderApi.WindowsGraphicsCapture : RecorderApi.DesktopDuplication;
+    internal bool UsesDirectDisplay => DisplayApi != RecorderApi.DesktopDuplication;
+    private RecorderApi DisplayApi { get; set; } = RecorderApi.DesktopDuplication;
 
     public void Start(int x, int y, int width, int height, string? overrideCodec = null, bool desktopDuplication = false)
     {
         PrepareTempPath();
-        bool cursor = SettingsService.Instance.Settings.CaptureVideoCursor;
-        UsesGraphicsCapture = !desktopDuplication && ModernScreenCaptureService.IsSupported;
-        _fpsDevices = DevicesTouching(new Rectangle(x, y, width, height));
-        _activeRegion = new Rectangle(x, y, width, height);
-        var (outW, outH) = ResolveOutputSize(SettingsService.Instance.Settings.VideoResolution, width, height);
-        _outputAspect = (double)outW / outH;
-        (_outW, _outH) = (outW, outH);
-        BuildSources(x, y, width, height, cursor);
-        var crop = GetCanvasCrop(_activeRegion);
-        Diagnostics.Log($"Recording region={_activeRegion} canvas={_sourceCanvasBounds} scale={_canvasScale:0.###} crop={crop.Left},{crop.Top},{crop.Width},{crop.Height} out={outW}x{outH} fps={ResolveFramerate(SettingsService.Instance.Settings.VideoFramerate, _fpsDevices)} api={DisplayApi} monitors={string.Join(";", _sourceMonitors)}");
-        StartRecorder(_sources.Cast<RecordingSourceBase>().ToList(), width, height, crop,
-            overrideCodec, systemAudio: true, cursor);
+        // Новый путь сам переходит на WGC для несовместимого монитора.
+        // Старый компоновщик остаётся последним резервом при ошибке запуска.
+        var api = desktopDuplication ? RecorderApi.DesktopDuplication : RecorderApi.ClipsyCapture;
+        var options = CreateDisplayOptions(new Rectangle(x, y, width, height), api,
+            SettingsService.Instance.Settings, systemAudio: true, overrideCodec);
+        var crop = options.OutputOptions.SourceRect!;
+        Diagnostics.Log($"Recording region={_activeRegion} canvas={_sourceCanvasBounds} scale={_canvasScale:0.###} crop={crop.Left},{crop.Top},{crop.Width},{crop.Height} out={_outW}x{_outH} fps={options.VideoEncoderOptions.Framerate} api={DisplayApi} monitors={string.Join(";", _sourceMonitors)}");
+        StartRecorder(options);
+    }
+
+    // Тест готовности кадров использует те же источники и настройки кодировщика,
+    // но передаёт результат в память и отключает оба источника звука.
+    internal RecorderOptions CreateDisplayOptions(Rectangle region, RecorderApi api,
+        AppSettings settings, bool systemAudio, string? overrideCodec = null)
+    {
+        DisplayApi = api;
+        UsesGraphicsCapture = api == RecorderApi.WindowsGraphicsCapture;
+        NativeScreenCaptureService.Release();
+        _fpsDevices = DevicesTouching(region);
+        _activeRegion = region;
+        (_outW, _outH) = ResolveOutputSize(settings.VideoResolution, region.Width, region.Height);
+        _outputAspect = (double)_outW / _outH;
+        BuildSources(region.X, region.Y, region.Width, region.Height, settings.CaptureVideoCursor);
+        return CreateOptions(settings, _sources.Cast<RecordingSourceBase>().ToList(), region.Width,
+            region.Height, GetCanvasCrop(region), overrideCodec, systemAudio);
     }
 
     /// <summary>Records one window wherever it moves. With <paramref name="audioProcessId"/> the system mix is
@@ -68,6 +82,7 @@ public sealed class RecordingService : IDisposable
     public void StartWindow(IntPtr hwnd, int width, int height, int? audioProcessId, string? overrideCodec = null)
     {
         PrepareTempPath();
+        UsesGraphicsCapture = true;
         bool cursor = SettingsService.Instance.Settings.CaptureVideoCursor;
         var wr = WindowTargets.Bounds(hwnd);
         _fpsDevices = DevicesTouching(new Rectangle(wr.X, wr.Y, Math.Max(1, wr.Width), Math.Max(1, wr.Height)));
@@ -88,7 +103,8 @@ public sealed class RecordingService : IDisposable
         }
         try
         {
-            StartRecorder(new List<RecordingSourceBase> { source }, width, height, null, overrideCodec, systemAudio: _appAudio == null, cursor);
+            StartRecorder(CreateOptions(SettingsService.Instance.Settings, new List<RecordingSourceBase> { source },
+                width, height, null, overrideCodec, systemAudio: _appAudio == null));
         }
         catch
         {
@@ -114,10 +130,10 @@ public sealed class RecordingService : IDisposable
         _tempPath = Path.Combine(TempDirectory, $"recording_{DateTime.Now:yyyyMMdd_HHmmss}_{Guid.NewGuid():N}.mp4");
     }
 
-    private void StartRecorder(List<RecordingSourceBase> sources, int width, int height, ScreenRect? sourceRect,
-        string? overrideCodec, bool systemAudio, bool cursor)
+    private RecorderOptions CreateOptions(AppSettings s, List<RecordingSourceBase> sources, int width, int height,
+        ScreenRect? sourceRect, string? overrideCodec, bool systemAudio)
     {
-        var s = SettingsService.Instance.Settings;
+        bool cursor = s.CaptureVideoCursor;
         var (outW, outH) = ResolveOutputSize(s.VideoResolution, width, height);
         int bitrate = s.VideoBitrateMbps * 1_000_000;
 
@@ -177,6 +193,20 @@ public sealed class RecordingService : IDisposable
             },
         };
 
+        _summary = $"codec={(overrideCodec ?? s.VideoCodec)} out={outW}x{outH} fps={options.VideoEncoderOptions.Framerate} " +
+                   $"bitrate={s.VideoBitrateMbps}Mbps api={(sources[0] is WindowRecordingSource ? "window" : DisplayApi.ToString())} " +
+                   $"directNvencRequested={options.VideoEncoderOptions.UseDirectNvenc} " +
+                   $"systemAudio={systemAudio} mic={(mic ? (s.MicrophoneMuted ? "muted" : "on") : "off")} appAudio={_appAudio != null} cursor={cursor}";
+        return options;
+    }
+
+    // Владельцем остаётся сервис, в том числе при записи в поток в тестах.
+    internal Recorder CreateRecorder(RecorderOptions options)
+        => _recorder = Recorder.CreateRecorder(options);
+
+    private void StartRecorder(RecorderOptions options)
+    {
+        var s = SettingsService.Instance.Settings;
         options.LogOptions = new LogOptions
         {
             IsLogEnabled = true,
@@ -185,22 +215,18 @@ public sealed class RecordingService : IDisposable
         };
         Diagnostics.RotateIfLarge(NativeLogPath);
         long sincePrevious = _lastEndedTick == 0 ? -1 : Environment.TickCount64 - _lastEndedTick;
-        _summary = $"codec={(overrideCodec ?? s.VideoCodec)} out={outW}x{outH} fps={options.VideoEncoderOptions.Framerate} " +
-                   $"bitrate={s.VideoBitrateMbps}Mbps api={(sources[0] is WindowRecordingSource ? "window" : DisplayApi.ToString())} " +
-                   $"directNvencRequested={options.VideoEncoderOptions.UseDirectNvenc} " +
-                   $"systemAudio={systemAudio} mic={(mic ? (s.MicrophoneMuted ? "muted" : "on") : "off")} appAudio={_appAudio != null} cursor={cursor}";
         Diagnostics.Log($"Recorder start: {_summary} sincePrevious={(sincePrevious < 0 ? "none" : sincePrevious + "ms")}");
         _startedTick = Environment.TickCount64;
         _timerResolution = new RecordingTimerResolution();
         try
         {
-            _recorder = Recorder.CreateRecorder(options);
+            var recorder = CreateRecorder(options);
             if (s.InputDisplay.Enabled && (Microsoft.UI.Xaml.Application.Current as App)?.Hotkey is { } pump)
-                _input = new(pump, _recorder, s.InputDisplay);
-            _recorder.OnRecordingComplete += OnComplete;
-            _recorder.OnRecordingFailed += OnFailed;
-            _recorder.OnStatusChanged += OnStatusChanged;
-            _recorder.Record(_tempPath);
+                _input = new(pump, recorder, s.InputDisplay);
+            recorder.OnRecordingComplete += OnComplete;
+            recorder.OnRecordingFailed += OnFailed;
+            recorder.OnStatusChanged += OnStatusChanged;
+            recorder.Record(_tempPath);
         }
         catch
         {
@@ -250,7 +276,7 @@ public sealed class RecordingService : IDisposable
             throw new InvalidOperationException("No display recording sources are available.");
         _sourceCanvasBounds = monitors.Select(m => m.Bounds).Aggregate(Rectangle.Union);
         var region = new Rectangle(rx, ry, rw, rh);
-        _preScaleSingleDisplay = !UsesGraphicsCapture && monitors.Count == 1;
+        _preScaleSingleDisplay = !UsesDirectDisplay && monitors.Count == 1;
         _canvasScale = _preScaleSingleDisplay && _outH < (rh & ~1) ? (double)_outH / rh : 1.0;
         foreach (var (name, bounds) in monitors)
         {
@@ -298,14 +324,15 @@ public sealed class RecordingService : IDisposable
         return list;
     }
 
-    /// <summary>Maps the VideoFramerate setting to fps; 0 = native: the highest refresh rate of
-    /// <paramref name="devices"/> (the displays being recorded), or the primary display's.
-    /// A slower display just repeats frames, which the variable-rate encoder skips.</summary>
+    /// <summary>Zero selects the highest refresh rate among the recorded displays,
+    /// or the primary display's refresh rate when no display is specified.</summary>
     public static int ResolveFramerate(int setting, IReadOnlyList<string>? devices = null)
     {
         if (setting > 0) return Math.Clamp(setting, 10, 240);
         int hz = 0;
-        foreach (var device in devices is { Count: > 0 } ? devices : new string?[] { null })
+        IReadOnlyList<string?>? targets = devices;
+        if (targets is not { Count: > 0 }) targets = [null];
+        foreach (var device in targets)
         {
             var dm = new DEVMODE { dmSize = (short)Marshal.SizeOf<DEVMODE>() };
             if (EnumDisplaySettings(device, ENUM_CURRENT_SETTINGS, ref dm) && dm.dmDisplayFrequency > 1)
@@ -329,7 +356,6 @@ public sealed class RecordingService : IDisposable
     }
 
     private bool _paused;
-    private bool _pendingRegionWhilePaused;
     private bool? _micMuted; // last requested mute state; null = never toggled
 
     // Serializes recorder calls: region updates run on a worker while the UI thread pauses, mutes and stops.
@@ -343,18 +369,13 @@ public sealed class RecordingService : IDisposable
     {
         lock (_recorderLock)
         {
-        _paused = false;
-        // Paused ScreenRecorderLib ignores Apply(), so a mute toggled while paused would never
-        // reach the encoder and the mic would go live on resume. Sent before too, in case it's honored.
-        if (_micMuted is bool before) ApplyMicMuted(before);
-        _recorder?.Resume();
-        if (_micMuted is bool after) ApplyMicMuted(after);
-        // Same for the new SourceRect: replay it on resume.
-        if (_pendingRegionWhilePaused)
-        {
-            _pendingRegionWhilePaused = false;
-            ApplyCurrentRegion(CurrentRegion());
-        }
+            // Прямой захват принимает область на паузе, старый компоновщик – после неё.
+            if (_paused && UsesDirectDisplay) ApplyCurrentRegion(CurrentRegion());
+            if (_micMuted is bool before) ApplyMicMuted(before);
+            _recorder?.Resume();
+            if (_micMuted is bool after) ApplyMicMuted(after);
+            if (_paused && !UsesDirectDisplay) ApplyCurrentRegion(CurrentRegion());
+            _paused = false;
         }
     }
     public void Stop() { lock (_recorderLock) { _input?.Dispose(); _recorder?.Stop(); } }
@@ -406,21 +427,22 @@ public sealed class RecordingService : IDisposable
     {
         while (true)
         {
-            Rectangle region;
-            lock (_regionLock)
-            {
-                if (!_regionDirty)
-                {
-                    _regionWorkerRunning = false;
-                    return;
-                }
-                _regionDirty = false;
-                region = _activeRegion;
-            }
             lock (_recorderLock)
             {
-                if (_paused) _pendingRegionWhilePaused = true;
-                else ApplyCurrentRegion(region);
+                // Снимок координат берём после ожидания Resume, иначе можно
+                // затереть только что применённую область старым запросом.
+                Rectangle region;
+                lock (_regionLock)
+                {
+                    if (!_regionDirty)
+                    {
+                        _regionWorkerRunning = false;
+                        return;
+                    }
+                    _regionDirty = false;
+                    region = _activeRegion;
+                }
+                if (!_paused) ApplyCurrentRegion(region);
             }
         }
     }
@@ -434,9 +456,13 @@ public sealed class RecordingService : IDisposable
             builder.SetDynamicOutputOptions(new DynamicOutputOptions
             {
                 SourceRect = GetCanvasCrop(region),
+                // Значения по умолчанию у DynamicOutputOptions сбрасывают превью.
+                IsVideoCaptureEnabled = null,
+                IsVideoFramePreviewEnabled = null,
+                VideoFramePreviewSize = null,
             });
             // Direct capture selects displays from the same crop snapshot it uses to copy pixels.
-            for (int i = 0; !UsesGraphicsCapture && i < _sources.Count; i++)
+            for (int i = 0; !UsesDirectDisplay && i < _sources.Count; i++)
             {
                 _sources[i].IsVideoCaptureEnabled = Intersects(region, _sourceMonitors[i]);
                 builder.SetUpdatedRecordingSource(_sources[i]);

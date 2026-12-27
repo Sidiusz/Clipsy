@@ -1,17 +1,51 @@
 #pragma once
+#include "FrameHistory.h"
 
 namespace FramePacing {
-    // SystemRelativeTime and the converted QPC clock use 100 ns units.
-    // Limit video lag behind audio to a 50 ms target when newer frames exist.
-    inline bool IsStale(long long now, long long sample) {
-        return now - sample >= 500000;
+    // Round the two boundaries, not the duration of every video frame.
+    // This keeps adjacent PCM blocks contiguous even at fractional samples/frame.
+    inline long long AudioSamples(long long start, long long duration, unsigned sampleRate) {
+        if (duration <= 0 || !sampleRate) return 0;
+        const auto at = [sampleRate](long long t) {
+            constexpr auto second = 10000000LL;
+            return t / second * sampleRate + (t % second * sampleRate + second / 2) / second;
+        };
+        return at(start + duration) - at(start);
     }
 
-    // Recover short GPU stalls one queued frame at a time. Limit catch-up work
-    // to three additional samples; a longer outage stays on the media timeline.
-    inline long long DisplayDuration(long long elapsed, long long interval) {
-        if (interval <= 0 || elapsed > 4 * interval) return elapsed;
-        return interval;
+    inline unsigned MissingAudioSamples(unsigned long long expected, unsigned long long actual, unsigned capacity) {
+        // A reset or a new device clock is not a gap in the current packet queue.
+        if (!expected || actual <= expected || actual - expected > capacity) return 0;
+        return static_cast<unsigned>(actual - expected);
+    }
+
+    // SystemRelativeTime and the converted QPC clock use 100 ns units.
+    // Keep at most one output interval of queued WGC history when a newer
+    // frame exists. The encoder's queue depth is independent of source age.
+    inline long long SourceAgeLimit(unsigned fps) {
+        return fps > 20 ? 10000000LL / fps : 500000LL;
+    }
+
+    inline bool IsStale(long long now, long long sample, long long limit) {
+        return now - sample >= limit;
+    }
+
+    inline unsigned LateFrameWait(double delayMs, unsigned repeats) {
+        if (repeats >= 2 || delayMs < 4) return 0;
+        return delayMs >= 12 ? 3u : static_cast<unsigned>(delayMs / 4);
+    }
+
+    // Consume real buffered samples before requesting CFR padding. Bound the
+    // catch-up work even if capture is persistently slower than playback.
+    inline long long DisplayDuration(long long elapsed, long long interval, bool buffered = false) {
+        if (interval <= 0) return elapsed;
+        if (elapsed <= 4 * interval) return interval;
+        if (!buffered) return elapsed;
+        // Pad only the part outside the recoverable window. Keep the
+        // remaining media deadlines aligned to the original frame grid.
+        const auto ticks = elapsed / interval;
+        const auto budget = clipsy::HistoryTicks(interval);
+        return ticks > budget ? (ticks - budget) * interval : interval;
     }
 
     inline long long TimeUntilNextFrame(long long now, long long lastFrame, long long duration) {

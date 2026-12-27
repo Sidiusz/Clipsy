@@ -68,7 +68,7 @@ public class SingleMonitorRecordingTests(ITestOutputHelper output)
         var moved = full ? region : new Rectangle(primary.X + 40, primary.Bottom - size.Height - 40, size.Width, size.Height);
         var shown = new Size(size.Width & ~1, size.Height & ~1); // the recorded part of an odd-sized region
         var (ow, oh) = RecordingService.ResolveOutputSize(res, size.Width, size.Height);
-        string name = $"{(dda ? "DDA" : "WGC")} {res} {size.Width}x{size.Height}";
+        string name = $"{(dda ? "DDA" : "Clipsy")} {res} {size.Width}x{size.Height}";
         using var service = new RecordingService();
         string? done = null, error = null;
         var finished = new ManualResetEventSlim();

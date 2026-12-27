@@ -24,7 +24,7 @@ internal static class ModernScreenCaptureService
     private static readonly Guid IdxgiDeviceGuid = new("54EC77FA-1377-44E6-8C32-88FD5F44C84C");
 
     private sealed record MonitorTarget(IntPtr Handle, ScreenFreezeService.MonitorInfo Info);
-    private sealed record CapturedMonitor(byte[] Bytes, int Width, int Height);
+    private sealed record CapturedMonitor(byte[] Bytes, int Width, int Height, long SourceQpc);
 
     public static bool IsSupported => OperatingSystem.IsWindowsVersionAtLeast(10, 0, 19041) && GraphicsCaptureSession.IsSupported();
 
@@ -34,14 +34,6 @@ internal static class ModernScreenCaptureService
     private static readonly TimeSpan MonitorFrameTimeout = TimeSpan.FromSeconds(2);
     // Some windows never deliver a frame; printing the window covers them meanwhile.
     private static readonly TimeSpan WindowFrameTimeout = TimeSpan.FromMilliseconds(700);
-
-    /// <summary>Pays device creation and JIT at startup so the first PrintScreen isn't slow.</summary>
-    public static void Warmup()
-    {
-        if (!IsSupported) return;
-        try { Capture(includeCursor: false); }
-        catch (Exception ex) { Diagnostics.Log("WGC warmup failed", ex); }
-    }
 
     public static ScreenFreezeService.FrozenFrame Capture(bool includeCursor)
     {
@@ -66,6 +58,7 @@ internal static class ModernScreenCaptureService
         int stride = checked(bounds.Width * 4);
         var pixels = new byte[checked(stride * bounds.Height)];
         var monitors = new List<ScreenFreezeService.MonitorInfo>(targets.Count);
+        long latest = 0;
 
         try
         {
@@ -74,6 +67,7 @@ internal static class ModernScreenCaptureService
             for (int i = 0; i < targets.Count; i++)
             {
                 CopyMonitor(captures[i], pixels, stride, bounds, targets[i].Info.Bounds);
+                latest = Math.Max(latest, captures[i].SourceQpc);
                 monitors.Add(targets[i].Info);
             }
         }
@@ -94,6 +88,7 @@ internal static class ModernScreenCaptureService
             PixelHeight = bounds.Height,
             VirtualBounds = bounds,
             Monitors = monitors,
+            Backend = ScreenFreezeService.Engine.Wgc, SourceQpc = latest, CaptureStages = LastStages,
         };
     }
 
@@ -181,7 +176,9 @@ internal static class ModernScreenCaptureService
             using var bitmap = await SoftwareBitmap.CreateCopyFromSurfaceAsync(
                 frame.Surface, BitmapAlphaMode.Ignore);
             long read = sw.ElapsedMilliseconds;
-            var copy = CopySoftwareBitmap(bitmap);
+            long timestamp = (long)(frame.SystemRelativeTime.Ticks *
+                ((double)System.Diagnostics.Stopwatch.Frequency / TimeSpan.TicksPerSecond));
+            var copy = CopySoftwareBitmap(bitmap, timestamp);
             NoteStages(setup, arrived, read - arrived, sw.ElapsedMilliseconds - read);
             return copy;
         }
@@ -253,7 +250,7 @@ internal static class ModernScreenCaptureService
         finally { Marshal.Release(unk); }
     }
 
-    private static CapturedMonitor CopySoftwareBitmap(SoftwareBitmap source)
+    private static CapturedMonitor CopySoftwareBitmap(SoftwareBitmap source, long timestamp)
     {
         SoftwareBitmap bitmap = source;
         bool disposeConverted = false;
@@ -273,7 +270,7 @@ internal static class ModernScreenCaptureService
             var bytes = new byte[buffer.Length];
             using var stream = buffer.AsStream();
             stream.ReadExactly(bytes);
-            return new CapturedMonitor(bytes, width, height);
+            return new CapturedMonitor(bytes, width, height, timestamp);
         }
         finally
         {

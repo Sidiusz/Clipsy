@@ -1,4 +1,8 @@
 <Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup>
+    <Content Include="$(MSBuildThisFileDirectory)$(Platform)\Clipsy.Capture.dll"
+             Link="Clipsy.Capture.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
   <Target Name="PlatformCheck" BeforeTargets="InjectReference"
           Condition="'$(Platform)' != 'x64' and '$(Platform)' != 'ARM64'">
     <Error Text="Clipsy's ScreenRecorderLib package requires Platform=x64 or Platform=ARM64." />

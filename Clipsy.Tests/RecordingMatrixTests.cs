@@ -3,7 +3,6 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Text.RegularExpressions;
-using System.Threading;
 using Clipsy.Services;
 using Xunit;
 using Xunit.Abstractions;
@@ -11,12 +10,12 @@ using Xunit.Abstractions;
 namespace Clipsy.Tests;
 
 // Records the primary monitor with every output setting through the real RecordingService.
-// Settings change in memory only. No UI, no sound, but GPU encoding: opt-in.
+// This opt-in test uses normal system audio with the microphone disabled.
 [Collection("Recording")] // one recorder at a time: they share the settings and the GPU encoder
 public class RecordingMatrixTests(ITestOutputHelper output)
 {
     [Fact]
-    public void Every_resolution_framerate_codec_and_capture_api_records_the_whole_region()
+    public async Task Every_resolution_framerate_codec_and_capture_api_records_the_whole_region()
     {
         if (Environment.GetEnvironmentVariable("CLIPSY_RECORD_TEST") != "1" || !FFmpegService.Instance.IsAvailable) return;
         var settings = SettingsService.Instance.Settings;
@@ -35,20 +34,21 @@ public class RecordingMatrixTests(ITestOutputHelper output)
                 settings.VideoFramerate = fps;
                 settings.VideoResolution = res;
                 var (ew, eh) = RecordingService.ResolveOutputSize(res, primary.Width, primary.Height);
-                string name = $"{(api ? "DDA" : "WGC")} {codec} {fps}fps {res}";
+                string name = $"{(api ? "DDA" : "Clipsy")} {codec} {fps}fps {res}";
                 using var service = new RecordingService();
                 string? done = null, failed = null;
-                var finished = new ManualResetEventSlim();
-                service.RecordingComplete += p => { done = p; finished.Set(); };
-                service.RecordingFailed += e => { failed = e; finished.Set(); };
+                var finished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                service.RecordingComplete += p => { done = p; finished.TrySetResult(); };
+                service.RecordingFailed += e => { failed = e; finished.TrySetResult(); };
                 try
                 {
                     service.Start(primary.X, primary.Y, primary.Width, primary.Height, desktopDuplication: api);
-                    Thread.Sleep(1200);
+                    await Task.Delay(1200);
                     service.Stop();
-                    if (!finished.Wait(TimeSpan.FromSeconds(30))) { failures.Add($"{name}: never finished"); continue; }
+                    try { await finished.Task.WaitAsync(TimeSpan.FromSeconds(30)); }
+                    catch (TimeoutException) { failures.Add($"{name}: never finished"); continue; }
                     if (failed != null) { failures.Add($"{name}: {failed}"); continue; }
-                    bool released = RecordingController.WaitUntilReleasedAsync(done!, 60_000).GetAwaiter().GetResult();
+                    bool released = await RecordingController.WaitUntilReleasedAsync(done!, 60_000);
                     if (!released) output.WriteLine($"{name}: file still locked after 60 s");
                     var info = Probe(done!);
                     var m = Regex.Match(info, @"Video: (\w+).*?, (\d+)x(\d+)");

@@ -34,7 +34,10 @@ if ($needsPatch) {
 }
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'FramePacing.h') -Destination (Join-Path $SourceDirectory 'ScreenRecorderLibNative/FramePacing.h') -Force
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'DisplayCapture.h') -Destination (Join-Path $SourceDirectory 'ScreenRecorderLibNative/DisplayCapture.h') -Force
-foreach ($header in 'DirectNvenc.h','nvEncodeAPI.h','VideoBadge.h') {
+foreach ($header in 'ClipsyCapture.h','FrameHistory.h') {
+    Copy-Item -LiteralPath (Join-Path $repoRoot "Clipsy.Capture/$header") -Destination (Join-Path $SourceDirectory "ScreenRecorderLibNative/$header") -Force
+}
+foreach ($header in 'DirectNvenc.h','nvEncodeAPI.h','VideoBadge.h','VideoSurfaces.h','FrameTiming.h') {
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot $header) -Destination (Join-Path $SourceDirectory "ScreenRecorderLibNative/$header") -Force
 }
 & (Join-Path $PSScriptRoot 'test-frame-pacing.ps1')
@@ -48,9 +51,13 @@ if (!$SkipNativeBuild) {
     foreach ($platform in @('x64', 'ARM64')) {
         $previousLinkOptions = $env:_LINK_
         try {
+            $nativeOutput = Join-Path $SourceDirectory "ScreenRecorderLib/bin/$platform/Release"
+            & $msbuild (Join-Path $repoRoot 'Clipsy.Capture/Clipsy.Capture.vcxproj') /m /nologo /v:minimal /p:Configuration=Release "/p:Platform=$platform" "/p:WindowsTargetPlatformVersion=$sdkVersion" "/p:CaptureOutput=$nativeOutput"
+            if ($LASTEXITCODE -ne 0) { throw "Clipsy.Capture $platform build failed." }
+            $env:_LINK_ = $previousLinkOptions + ' /LIBPATH:"' + $nativeOutput + '"'
             $armSdk = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits/NETFXSDK/4.8.1/Lib/um/arm64'
             if ($platform -eq 'ARM64' -and (Test-Path $armSdk)) {
-                $env:_LINK_ = $previousLinkOptions + ' /LIBPATH:"' + $armSdk + '"'
+                $env:_LINK_ += ' /LIBPATH:"' + $armSdk + '"'
             }
             & $msbuild (Join-Path $SourceDirectory 'ScreenRecorderLib/ScreenRecorderLib.vcxproj') /m /nologo /v:minimal /p:Configuration=Release "/p:Platform=$platform" "/p:PlatformTarget=$platform" "/p:WindowsTargetPlatformVersion=$sdkVersion"
             if ($LASTEXITCODE -ne 0) { throw "Native $platform build failed." }
@@ -58,15 +65,17 @@ if (!$SkipNativeBuild) {
     }
 }
 foreach ($platform in @('x64', 'ARM64')) {
-    if (!(Test-Path (Join-Path $SourceDirectory "ScreenRecorderLib/bin/$platform/Release/ScreenRecorderLib.dll"))) {
-        throw "Missing native $platform build."
+    foreach ($library in 'ScreenRecorderLib.dll','Clipsy.Capture.dll') {
+        if (!(Test-Path (Join-Path $SourceDirectory "ScreenRecorderLib/bin/$platform/Release/$library"))) {
+            throw "Missing $platform build of $library."
+        }
     }
 }
 $output = if ($OutputDirectory) { [IO.Path]::GetFullPath($OutputDirectory) } else { Join-Path $repoRoot 'vendor/packages' }
 New-Item -ItemType Directory -Path $output -Force | Out-Null
 & dotnet pack (Join-Path $PSScriptRoot 'Package.csproj') -c Release -o $output "/p:NativeRecorderSourceDirectory=$SourceDirectory" --nologo
 if ($LASTEXITCODE -ne 0) { throw 'Recorder package creation failed.' }
-$package = Join-Path $output 'ScreenRecorderLib.6.6.0-clipsy.24.nupkg'
+$package = Join-Path $output 'ScreenRecorderLib.6.6.0-clipsy.32.nupkg'
 $sha = [Security.Cryptography.SHA256]::Create()
 try {
     $hash = [BitConverter]::ToString($sha.ComputeHash([IO.File]::ReadAllBytes($package))).Replace('-', '')

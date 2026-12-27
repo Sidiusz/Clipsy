@@ -22,7 +22,7 @@ public class CaptureSpeedTests(ITestOutputHelper output)
         if (mode is not ("1" or "load")) return;
         var freeze = new ScreenFreezeService();
         freeze.Capture(includeCursor: false); // device creation and JIT
-        long normal = Measure(freeze, "normal, idle PC", 12);
+        double normal = Measure(freeze, "normal, idle PC", 12);
         Assert.True(normal < 2000, $"capture takes {normal} ms");
         if (mode != "load") return;
 
@@ -45,21 +45,27 @@ public class CaptureSpeedTests(ITestOutputHelper output)
         }
     }
 
-    private long Measure(ScreenFreezeService freeze, string label, int count, bool boost = false)
+    private double Measure(ScreenFreezeService freeze, string label, int count, bool boost = false)
     {
-        var times = new long[count];
+        var times = new double[count];
+        string stages = "";
         for (int i = 0; i < count; i++)
         {
             Thread.Sleep(300); // a capture thread that just woke up, as after a hotkey
-            var sw = Stopwatch.StartNew();
             if (boost) CapturePriority.Boost();
-            try { freeze.Capture(includeCursor: false); }
+            try
+            {
+                long start = Stopwatch.GetTimestamp();
+                var frame = freeze.Capture(includeCursor: false);
+                // Целые миллисекунды превращали короткие запросы в нули.
+                times[i] = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+                stages = $"{frame.Backend} {frame.PixelWidth}x{frame.PixelHeight} {frame.CaptureStages}";
+            }
             finally { if (boost) CapturePriority.Restore(); }
-            times[i] = sw.ElapsedMilliseconds;
         }
-        output.WriteLine($"PERF {label}: {string.Join(" ", times)} ms ({ModernScreenCaptureService.LastStages})");
+        output.WriteLine($"PERF {label}: {string.Join(" ", times.Select(t => t.ToString("F3")))} ms ({stages})");
         Array.Sort(times);
-        return times[count / 2];
+        return (times[(count - 1) / 2] + times[count / 2]) * .5;
     }
 
     private static void SetEfficiencyMode(bool on)

@@ -44,7 +44,7 @@ public sealed class RecordingController
     private Win32ResizeOverlay? _resizeWin;
     private RecordingService? _service;
     private bool _h265FallbackAttempted;
-    private bool _desktopDuplication;   // WGC failed: screen recordings use Desktop Duplication
+    private bool _desktopDuplication;   // Повторный запуск через старый компоновщик.
     private long _startedTick;
     private string _outputFmt = "mp4";   // user-chosen container for the final file
     private string? _transcodeCodec;     // VP9/AV1: recorded as H.264, re-encoded on save (not for GIF)
@@ -244,9 +244,9 @@ public sealed class RecordingController
         else
         {
             try { _service.Start(_x, _y, _w, _h, overrideCodec, _desktopDuplication); }
-            catch (Exception ex) when (_service.UsesGraphicsCapture)
+            catch (Exception ex) when (_service.UsesDirectDisplay)
             {
-                Diagnostics.Log("WGC recording failed to start; using Desktop Duplication", ex);
+                Diagnostics.Log("Direct recording failed to start; using legacy Desktop Duplication", ex);
                 DisposeService();
                 _desktopDuplication = true;
                 StartService(overrideCodec);
@@ -583,13 +583,12 @@ public sealed class RecordingController
         Diagnostics.Log($"Recording failed: {error}");
         _ui.TryEnqueue(async () =>
         {
-            // Fallbacks (WGC → Desktop Duplication, H.265 → H.264) only right after start: later they would
-            // silently drop what was recorded, and after Stop they would start a hidden, unstoppable recording.
+            // Перезапуск допустим только в начале, иначе можно потерять уже записанное видео.
             bool early = Environment.TickCount64 - _startedTick < FallbackWindowMs;
-            if (!_desktopDuplication && !_stopping && early && _service is { UsesGraphicsCapture: true })
+            if (!_desktopDuplication && !_stopping && early && _service is { UsesDirectDisplay: true })
             {
                 _desktopDuplication = true;
-                Diagnostics.Log("WGC recording failed right after start; using Desktop Duplication");
+                Diagnostics.Log("Direct recording failed right after start; using legacy Desktop Duplication");
                 DisposeService();
                 try
                 {

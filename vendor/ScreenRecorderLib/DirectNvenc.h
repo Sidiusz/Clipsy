@@ -2,7 +2,7 @@
 #include "nvEncodeAPI.h"
 
 // NVENC owns each mapped D3D11 texture until its output event fires. Keep all
-// calls on the capture thread; the hardware works ahead by up to six frames.
+// calls on the capture thread and let the hardware work ahead asynchronously.
 class DirectNvenc final {
     struct Slot {
         CComPtr<ID3D11Texture2D> texture;
@@ -12,15 +12,21 @@ class DirectNvenc final {
         NV_ENC_EVENT_PARAMS event{};
         HANDLE ready = nullptr;
     };
-    static constexpr unsigned capacity = 6;
-    Slot slots[capacity];
+    static constexpr unsigned maxSlots = 10;
+    unsigned capacity = 6;
+    Slot slots[maxSlots];
     HMODULE library = nullptr;
     NV_ENCODE_API_FUNCTION_LIST api{};
     void* session = nullptr;
     CComPtr<ID3D11DeviceContext> context;
+    CComPtr<ID3D11Texture2D> repeatSource;
     UINT width = 0, height = 0, fps = 0;
     INT64 submitted = 0, completed = 0, duplicates = 0, skipped = 0;
+    INT64 rendered = 0, copied = 0;
+    INT64 queueTotal = 0, queueSamples = 0, queuePeak = 0;
     bool initialized = false;
+    HRESULT receiveError = S_OK;
+    bool waitFailed = false;
 
     HRESULT Check(NVENCSTATUS status, int line) {
         if (status == NV_ENC_SUCCESS) return S_OK;
@@ -29,15 +35,23 @@ class DirectNvenc final {
     }
     INT64 Time(INT64 index) const { return index * 10000000 / fps; }
 
-    HRESULT Receive(IMFSinkWriter* writer, DWORD stream) {
+    HRESULT ReadSlot(IMFSinkWriter* writer, DWORD stream, DWORD timeout) {
         auto& slot = slots[completed % capacity];
-        if (WaitForSingleObject(slot.ready, 5000) != WAIT_OBJECT_0) return HRESULT_FROM_WIN32(ERROR_TIMEOUT);
+        const DWORD wait = WaitForSingleObject(slot.ready, timeout);
+        if (wait == WAIT_TIMEOUT && !timeout) return S_FALSE;
+        if (wait != WAIT_OBJECT_0) {
+            waitFailed = true;
+            return HRESULT_FROM_WIN32(wait == WAIT_FAILED ? GetLastError() : ERROR_TIMEOUT);
+        }
+        // Событие сбрасывается при чтении. Даже при ошибке драйвера нельзя
+        // второй раз ожидать тот же кадр при завершении записи.
+        const auto index = completed++;
         NV_ENC_LOCK_BITSTREAM bits{};
         bits.version = NV_ENC_LOCK_BITSTREAM_VER;
         bits.outputBitstream = slot.output;
         RETURN_ON_BAD_HR(Check(api.nvEncLockBitstream(session, &bits), __LINE__));
         CComPtr<IMFMediaBuffer> buffer;
-        HRESULT hr = MFCreateMemoryBuffer(bits.bitstreamSizeInBytes, &buffer);
+        HRESULT hr = FAILED(receiveError) ? receiveError : MFCreateMemoryBuffer(bits.bitstreamSizeInBytes, &buffer);
         BYTE* dst = nullptr;
         if (SUCCEEDED(hr)) hr = buffer->Lock(&dst, nullptr, nullptr);
         if (SUCCEEDED(hr)) {
@@ -47,7 +61,6 @@ class DirectNvenc final {
         RETURN_ON_BAD_HR(Check(api.nvEncUnlockBitstream(session, slot.output), __LINE__));
         RETURN_ON_BAD_HR(Check(api.nvEncUnmapInputResource(session, slot.mapped), __LINE__));
         slot.mapped = nullptr;
-        const auto index = completed++;
         RETURN_ON_BAD_HR(hr);
         RETURN_ON_BAD_HR(buffer->SetCurrentLength(bits.bitstreamSizeInBytes));
         CComPtr<IMFSample> sample;
@@ -59,6 +72,20 @@ class DirectNvenc final {
             RETURN_ON_BAD_HR(sample->SetUINT32(MFSampleExtension_CleanPoint, TRUE));
         }
         return writer->WriteSample(stream, sample);
+    }
+    HRESULT Receive(IMFSinkWriter* writer, DWORD stream, DWORD timeout = 5000) {
+        const HRESULT hr = ReadSlot(writer, stream, timeout);
+        if (FAILED(hr) && SUCCEEDED(receiveError)) receiveError = hr;
+        return hr;
+    }
+    HRESULT DrainReady(IMFSinkWriter* writer, DWORD stream) {
+        if (FAILED(receiveError)) return receiveError;
+        while (completed < submitted) {
+            const HRESULT hr = Receive(writer, stream, 0);
+            if (hr == S_FALSE) break;
+            RETURN_ON_BAD_HR(hr);
+        }
+        return S_OK;
     }
 public:
     ~DirectNvenc() {
@@ -81,6 +108,9 @@ public:
         const bool hevc = subtype == MFVideoFormat_HEVC;
         if (!hevc && subtype != MFVideoFormat_H264) return MF_E_INVALIDMEDIATYPE;
         width = w; height = h; fps = rate;
+        // High-rate game capture needs room for bursts of GPU completions.
+        // Keep the smaller ring for 4K, where each texture alone costs 32 MiB.
+        if (fps >= 60 && UINT64(width) * height <= 4096u * 1024u) capacity = maxSlots;
         device->GetImmediateContext(&context);
         library = LoadLibraryExW(L"nvEncodeAPI64.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
         if (!library) return HRESULT_FROM_WIN32(GetLastError());
@@ -134,7 +164,8 @@ public:
         vui.transferCharacteristics = NV_ENC_VUI_TRANSFER_CHARACTERISTIC_BT709;
         vui.colourMatrix = NV_ENC_VUI_MATRIX_COEFFS_BT709;
         RETURN_ON_BAD_HR(Check(api.nvEncInitializeEncoder(session, &init), __LINE__));
-        for (auto& s : slots) {
+        for (unsigned i = 0; i < capacity; ++i) {
+            auto& s = slots[i];
             D3D11_TEXTURE2D_DESC desc{};
             desc.Width = w; desc.Height = h;
             desc.ArraySize = desc.MipLevels = desc.SampleDesc.Count = 1;
@@ -171,22 +202,54 @@ public:
         RETURN_ON_BAD_HR(Check(api.nvEncGetSequenceParams(session, &seq), __LINE__));
         RETURN_ON_BAD_HR(type->SetBlob(MF_MT_MPEG_SEQUENCE_HEADER, header, length));
         initialized = true;
-        LOG_INFO(L"Direct NVENC %ls P4 CBR %u bps, %ux%u @ %u, six async textures", hevc ? L"H265" : L"H264", bitrate, w, h, fps);
+        LOG_INFO(L"Direct NVENC %ls P4 CBR %u bps, %ux%u @ %u, %u async textures",
+            hevc ? L"H265" : L"H264", bitrate, w, h, fps, capacity);
         return S_OK;
     }
+    // В один слот пишет только поток записи. Пока кодировщик владеет им,
+    // возвращаемся к отдельной текстуре и штатному ожиданию в Write.
+    ID3D11Texture2D* Target(UINT w, UINT h, IMFSinkWriter* writer, DWORD stream) {
+        if (w != width || h != height) return nullptr;
+        // A slot may have completed during the inter-frame wait. Reclaim it
+        // before allocating a private surface and copying the entire frame.
+        if (submitted - completed == capacity && FAILED(DrainReady(writer, stream))) return nullptr;
+        auto& slot = slots[submitted % capacity];
+        if (slot.mapped || submitted - completed >= capacity) return nullptr;
+        return slot.texture;
+    }
     HRESULT Write(IMFSinkWriter* writer, DWORD stream, ID3D11Texture2D* frame, INT64 end, VideoBadge* badge) {
+        if (FAILED(receiveError)) return receiveError;
         D3D11_TEXTURE2D_DESC desc{};
         frame->GetDesc(&desc);
         if (desc.Width != width || desc.Height != height || desc.Format != DXGI_FORMAT_B8G8R8A8_UNORM) return E_INVALIDARG;
         const INT64 target = (end * fps + 5000000) / 10000000;
         if (target <= submitted) ++skipped;
         if (target > submitted + 1) duplicates += target - submitted - 1;
+        ID3D11Texture2D* source = frame;
+        if (target > submitted + 1 && frame == slots[submitted % capacity].texture.p) {
+            // После Map буфер нельзя даже читать через D3D11. При догоняющих
+            // кадрах сохраняем чистое изображение до наложения значка и Map.
+            if (!repeatSource) {
+                CComPtr<ID3D11Device> device;
+                frame->GetDevice(&device);
+                RETURN_ON_BAD_HR(device->CreateTexture2D(&desc, nullptr, &repeatSource));
+            }
+            context->CopyResource(repeatSource, frame);
+            source = repeatSource;
+        }
+        bool first = true;
         while (submitted < target) {
             if (submitted - completed == capacity) {
                 RETURN_ON_BAD_HR(Receive(writer, stream));
             }
             auto& slot = slots[submitted % capacity];
-            context->CopyResource(slot.texture, frame);
+            if (first && slot.texture.p == frame) {
+                ++rendered;
+            } else {
+                context->CopyResource(slot.texture, source);
+                ++copied;
+            }
+            first = false;
             if (badge) badge->Draw(slot.texture);
             NV_ENC_MAP_INPUT_RESOURCE map{};
             map.version = NV_ENC_MAP_INPUT_RESOURCE_VER;
@@ -206,21 +269,31 @@ public:
             RETURN_ON_BAD_HR(Check(api.nvEncEncodePicture(session, &pic), __LINE__));
             ++submitted;
         }
+        RETURN_ON_BAD_HR(DrainReady(writer, stream));
+        const auto pending = submitted - completed;
+        queueTotal += pending;
+        ++queueSamples;
+        queuePeak = max(queuePeak, pending);
         return S_OK;
     }
     HRESULT Finish(IMFSinkWriter* writer, DWORD stream) {
         if (!initialized) return S_OK;
+        const auto pendingAtStop = submitted - completed;
         // No B frames or lookahead: every submitted picture has its own
         // completion event. Drain before reusing a registered event for EOS.
-        while (completed < submitted) {
-            RETURN_ON_BAD_HR(Receive(writer, stream));
-        }
+        // После отказа накопителя освобождаем уже отправленные поверхности,
+        // сохраняя первую ошибку. При таймауте повторно ждать тот же слот нельзя.
+        while (!waitFailed && completed < submitted) Receive(writer, stream);
+        if (FAILED(receiveError)) return receiveError;
         NV_ENC_PIC_PARAMS eos{};
         eos.version = NV_ENC_PIC_PARAMS_VER;
         eos.encodePicFlags = NV_ENC_PIC_FLAG_EOS;
         eos.completionEvent = slots[0].ready;
         RETURN_ON_BAD_HR(Check(api.nvEncEncodePicture(session, &eos), __LINE__));
         if (WaitForSingleObject(slots[0].ready, 5000) != WAIT_OBJECT_0) return HRESULT_FROM_WIN32(ERROR_TIMEOUT);
+        LOG_INFO(L"Display encoder NVENC: %lld direct, %lld copies", rendered, copied);
+        LOG_INFO(L"Direct NVENC queue: avg %.2f pending, peak %lld, drain %lld",
+            queueSamples ? double(queueTotal) / queueSamples : 0.0, queuePeak, pendingAtStop);
         LOG_INFO(L"Direct NVENC: %lld encoded, %lld CFR repeats, %lld skipped", completed, duplicates, skipped);
         return S_OK;
     }

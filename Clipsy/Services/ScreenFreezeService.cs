@@ -10,6 +10,7 @@ namespace Clipsy.Services;
 /// per-monitor geometry as a raw image buffer for the XAML pipeline.</summary>
 public sealed class ScreenFreezeService
 {
+    internal enum Engine { Auto, Native, Wgc, Gdi }
     public sealed record MonitorInfo(int Index, Rectangle Bounds, bool IsPrimary);
 
     public sealed class FrozenFrame
@@ -20,15 +21,22 @@ public sealed class ScreenFreezeService
         public required int PixelHeight { get; init; }
         public required Rectangle VirtualBounds { get; init; }
         public required IReadOnlyList<MonitorInfo> Monitors { get; init; }
+        internal Engine Backend { get; init; } = Engine.Gdi;
+        internal long SourceQpc { get; init; }
+        internal uint CopiedPixels { get; init; }
+        internal string CaptureStages { get; init; } = "";
         // Recordable windows front to back when the frame was taken (for picking a window).
         public IReadOnlyList<WindowTargets.Target> Windows { get; set; } = Array.Empty<WindowTargets.Target>();
     }
 
-    public FrozenFrame Capture(bool? includeCursor = null)
+    public FrozenFrame Capture(bool? includeCursor = null) => Capture(includeCursor, Engine.Auto);
+
+    // Для сравнения движков принудительный выбор исключает незаметный переход на резервный.
+    internal FrozenFrame Capture(bool? includeCursor, Engine engine, bool incremental = true)
     {
         IntPtr previousDpi = IntPtr.Zero;
         try { previousDpi = SetThreadDpiAwarenessContext(new IntPtr(-4)); } catch { }
-        try { return CaptureSelectedBackend(includeCursor); }
+        try { return CaptureSelectedBackend(includeCursor, engine, incremental); }
         finally
         {
             if (previousDpi != IntPtr.Zero)
@@ -36,12 +44,19 @@ public sealed class ScreenFreezeService
         }
     }
 
-    private FrozenFrame CaptureSelectedBackend(bool? includeCursor)
+    private FrozenFrame CaptureSelectedBackend(bool? includeCursor, Engine engine, bool incremental)
     {
         var settings = SettingsService.Instance.Settings;
         bool captureCursor = includeCursor ?? settings.CaptureScreenshotCursor;
-        // GDI reads browser video through a lossy YUV path: dark areas come out speckled.
-        if (settings.ModernScreenshotCapture && ModernScreenCaptureService.IsSupported)
+        if (engine == Engine.Native) return NativeScreenCaptureService.Capture(captureCursor, incremental);
+        if (engine == Engine.Wgc) return ModernScreenCaptureService.Capture(captureCursor);
+        if (engine == Engine.Gdi || !settings.ModernScreenshotCapture) return CaptureCore(captureCursor);
+        try { return NativeScreenCaptureService.Capture(captureCursor); }
+        catch (Exception ex)
+        {
+            Diagnostics.Log($"Clipsy.Capture unavailable (0x{ex.HResult:X8}), using fallback");
+        }
+        if (ModernScreenCaptureService.IsSupported)
         {
             try
             {
@@ -119,6 +134,10 @@ public sealed class ScreenFreezeService
             PixelHeight = frame.PixelHeight,
             VirtualBounds = frame.VirtualBounds,
             Monitors = frame.Monitors,
+            Backend = frame.Backend,
+            SourceQpc = frame.SourceQpc,
+            CopiedPixels = frame.CopiedPixels,
+            CaptureStages = frame.CaptureStages,
             Windows = frame.Windows,
         };
     }
@@ -143,8 +162,12 @@ public sealed class ScreenFreezeService
         return new Rectangle(x, y, w, h);
     }
 
-    internal static IReadOnlyList<MonitorInfo> EnumerateMonitors()
+    internal static IReadOnlyList<MonitorInfo> EnumerateMonitors(Rectangle? desktop = null)
     {
+        // На единственном экране уже известны и размер, и признак основного дисплея.
+        // Библиотека сверяет границы с выходом DXGI при открытии и смене конфигурации.
+        if (desktop is { X: 0, Y: 0 } bounds && GetSystemMetrics(SM_CMONITORS) == 1)
+            return new[] { new MonitorInfo(0, bounds, true) };
         var list = new List<MonitorInfo>();
         int idx = 0;
         EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, (hMon, _, _, _) =>
@@ -182,6 +205,7 @@ public sealed class ScreenFreezeService
     private const int SM_YVIRTUALSCREEN = 77;
     private const int SM_CXVIRTUALSCREEN = 78;
     private const int SM_CYVIRTUALSCREEN = 79;
+    private const int SM_CMONITORS = 80;
 
     [DllImport("user32.dll")]
     private static extern int GetSystemMetrics(int nIndex);

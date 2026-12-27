@@ -114,9 +114,8 @@ public partial class App : Application
     {
         try
         {
-            // Touch the freeze service (loads GDI handles, screen-bounds calc).
-            _ = Services.ScreenFreezeService.GetVirtualScreenBounds();
-            Services.ModernScreenCaptureService.Warmup();
+            if (Services.SettingsService.Instance.Settings.ModernScreenshotCapture)
+                _ = new Services.ScreenFreezeService().Capture(includeCursor: false);
             // Force-load the overlay window type so its XAML resources are
             // parsed/JITted before the user presses PrintScreen the first time.
             _ = typeof(Views.CaptureOverlayWindow).Assembly;
@@ -338,6 +337,7 @@ public partial class App : Application
         ProcessWatchdog.MarkCleanExit();
         _watchdogTimer?.Stop();
         CaptureOverlayHost.Shutdown();
+        Services.NativeScreenCaptureService.Release();
         SettingsService.Instance.SettingsChanged -= OnSettingsChangedRewireHotkeys;
         Hotkey?.Dispose();
         HostWindow?.TrayIconControl.Dispose();

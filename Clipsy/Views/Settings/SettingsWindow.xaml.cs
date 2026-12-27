@@ -853,13 +853,12 @@ public sealed partial class SettingsWindow : Window
     private void PresetModernCapture()
     {
         ModernCaptureSwitch.IsChecked = _draft.ModernScreenshotCapture;
-        ModernCaptureSwitch.IsEnabled = ModernScreenCaptureService.IsSupported;
         UpdateLegacyCaptureWarning();
     }
 
     private void UpdateLegacyCaptureWarning()
     {
-        bool modern = ModernCaptureSwitch.IsChecked == true && ModernScreenCaptureService.IsSupported;
+        bool modern = ModernCaptureSwitch.IsChecked == true;
         LegacyCaptureWarning.Visibility = modern ? Visibility.Collapsed : Visibility.Visible;
     }
 

@@ -10,6 +10,8 @@ public class RecordingRegionTests
     [Theory]
     [InlineData("720p", 2560, 1440, 1280, 720)]
     [InlineData("1080p", 2560, 1440, 1920, 1080)]
+    [InlineData("1440p", 2560, 1440, 2560, 1440)]
+    [InlineData("1440p", 3840, 2160, 2560, 1440)]
     [InlineData("480p", 2560, 1440, 852, 480)]
     [InlineData("720p", 1300, 900, 1040, 720)]
     [InlineData("720p", 640, 480, 640, 480)]   // never upscaled
