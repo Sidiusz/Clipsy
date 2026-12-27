@@ -4,20 +4,21 @@ namespace Clipsy.Drawing;
 
 internal static class ShapeGeometry
 {
-    public static Rect Bounds(Point start, Point end, bool proportional)
+    // The stroke is inset on both sides. A zero-width path can render as a dot or strip.
+    public static bool CanDrawOutline(double width, double height, double thickness)
+        => width >= 2 && height >= 2 && width > thickness && height > thickness;
+
+    public static Point Corner(Point start, Point end, bool proportional)
     {
+        if (!proportional) return end;
         double dx = end.X - start.X, dy = end.Y - start.Y;
-        if (proportional)
-        {
-            // Keep the constrained shape inside the pointer's drag bounds.
-            // Moving either edge towards the anchor must shrink it, even when
-            // the other pointer coordinate has not moved.
-            double side = Math.Min(Math.Abs(dx), Math.Abs(dy));
-            dx = dx < 0 ? -side : side;
-            dy = dy < 0 ? -side : side;
-        }
-        return new Rect(start.X + Math.Min(0, dx), start.Y + Math.Min(0, dy), Math.Abs(dx), Math.Abs(dy));
+        // Shrink with either axis and keep the starting corner fixed.
+        double side = Math.Min(Math.Abs(dx), Math.Abs(dy));
+        return new Point(start.X + (dx < 0 ? -side : side), start.Y + (dy < 0 ? -side : side));
     }
+
+    public static Rect Bounds(Point start, Point end, bool proportional)
+        => new(start, Corner(start, end, proportional));
 
     public static Point LineEnd(Point start, Point end, bool snapAngle)
     {

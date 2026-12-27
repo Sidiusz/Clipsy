@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using Microsoft.UI.Xaml;
 using Windows.Foundation;
 using Windows.UI;
 
@@ -266,6 +267,28 @@ public sealed class TextElement : DrawElement
     public double FontSize { get; init; }
     public string FontFamily { get; init; } = "Segoe UI";
     public Size MeasuredSize { get; set; }
+    public TextAlignment Alignment { get; init; } = TextAlignment.Left;
+
+    internal static double EditorWidth(double minimum, double required, TextAlignment alignment, double scale)
+    {
+        if (required <= minimum) return minimum;
+        double pixels = System.Math.Ceiling(required * scale);
+        // Both edges of a centered editor must move by whole pixels to keep other lines still.
+        if (alignment == TextAlignment.Center && (pixels - System.Math.Round(minimum * scale)) % 2 != 0)
+            pixels++;
+        return pixels / scale;
+    }
+
+    internal static double AlignedLeft(double left, double oldWidth, double newWidth, TextAlignment alignment)
+    {
+        double delta = oldWidth - newWidth;
+        return alignment switch
+        {
+            TextAlignment.Center => left + delta / 2,
+            TextAlignment.Right => left + delta,
+            _ => left,
+        };
+    }
 
     public override Rect BoundingBox => new(Position.X, Position.Y, MeasuredSize.Width, MeasuredSize.Height);
 
@@ -287,6 +310,7 @@ public sealed class TextElement : DrawElement
             FontSize = FontSize,
             FontFamily = FontFamily,
             MeasuredSize = MeasuredSize,
+            Alignment = Alignment,
             Color = Color,
         };
 }

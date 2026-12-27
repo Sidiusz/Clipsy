@@ -7,6 +7,17 @@ namespace Clipsy.Tests;
 public class ShapeGeometryTests
 {
     [Theory]
+    [InlineData(0, 0, 1, false)]
+    [InlineData(1.9, 40, 1, false)]
+    [InlineData(2, 2, 1, true)]
+    [InlineData(4, 30, 8, false)]
+    [InlineData(30, 4, 8, false)]
+    [InlineData(8, 8, 8, false)]
+    [InlineData(8.5, 8.5, 8, true)]
+    public void OutlineNeedsRoomForItsStroke(double width, double height, double thickness, bool visible)
+        => Assert.Equal(visible, ShapeGeometry.CanDrawOutline(width, height, thickness));
+
+    [Theory]
     [InlineData(80, 30, 100, 100)]
     [InlineData(-80, 30, 70, 100)]
     [InlineData(80, -30, 100, 70)]
@@ -21,6 +32,10 @@ public class ShapeGeometryTests
         Assert.Equal(bounds.Width, bounds.Height);
         Assert.Equal(left, bounds.X);
         Assert.Equal(top, bounds.Y);
+        var pointer = new Point(100 + dx, 100 + dy);
+        var corner = ShapeGeometry.Corner(start, pointer, true);
+        Assert.Equal(new Point(dx < 0 ? bounds.Left : bounds.Right, dy < 0 ? bounds.Top : bounds.Bottom), corner);
+        Assert.Equal(pointer, ShapeGeometry.Corner(start, pointer, false));
     }
 
     [Fact]

@@ -120,6 +120,29 @@
 
         <!-- All floating toolbars / panels live above the selection. -->
         <Canvas x:Name="OverlayLayer">
+            <Border x:Name="TextTools" Style="{StaticResource ClipsyToolbar}"
+                    Canvas.ZIndex="10" Visibility="Collapsed">
+                <StackPanel Orientation="Horizontal" Spacing="2">
+                    <Border x:Name="TextDragHandle" Width="{StaticResource ClipsyToolButtonSize}" Background="Transparent"
+                            PointerPressed="OnDragHandlePressed" PointerMoved="OnDragHandleMoved"
+                            PointerReleased="OnDragHandleReleased">
+                        <FontIcon Glyph="&#xE7C2;" FontSize="16" Foreground="{ThemeResource ClipsyText2Brush}" />
+                    </Border>
+                    <Border Style="{StaticResource ClipsyToolbarSeparator}" />
+                    <ToggleButton x:Name="TextAlignLeft" Style="{StaticResource ClipsyIconToggle}"
+                                  AllowFocusOnInteraction="False" IsTabStop="False" Click="OnTextAlignmentClick">
+                        <FontIcon Glyph="&#xE8E4;" FontSize="16" />
+                    </ToggleButton>
+                    <ToggleButton x:Name="TextAlignCenter" Style="{StaticResource ClipsyIconToggle}"
+                                  AllowFocusOnInteraction="False" IsTabStop="False" Click="OnTextAlignmentClick">
+                        <FontIcon Glyph="&#xE8E3;" FontSize="16" />
+                    </ToggleButton>
+                    <ToggleButton x:Name="TextAlignRight" Style="{StaticResource ClipsyIconToggle}"
+                                  AllowFocusOnInteraction="False" IsTabStop="False" Click="OnTextAlignmentClick">
+                        <FontIcon Glyph="&#xE8E2;" FontSize="16" />
+                    </ToggleButton>
+                </StackPanel>
+            </Border>
 
             <!-- ============== Bottom toolbar (after selection) ============== -->
             <Border x:Name="BottomToolbar"

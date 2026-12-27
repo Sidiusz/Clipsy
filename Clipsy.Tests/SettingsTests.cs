@@ -1,5 +1,6 @@
 using System.IO;
 using Clipsy.Services;
+using TextAlignment = Microsoft.UI.Xaml.TextAlignment;
 using Xunit;
 
 namespace Clipsy.Tests;
@@ -298,6 +299,57 @@ public sealed class SettingsTests : IDisposable
         svc.Flush();
 
         Assert.Equal("9.9.9", new SettingsService(_dir).Settings.SkippedVersion);
+    }
+
+    [Fact]
+    public void LastTextAlignmentDefaultsToLeftAndSurvivesReload()
+    {
+        var svc = new SettingsService(_dir);
+        Assert.Equal(TextAlignment.Left, svc.Settings.LastTextAlignment);
+        foreach (var alignment in new[] { TextAlignment.Center, TextAlignment.Right, TextAlignment.Left })
+        {
+            svc.Settings.LastTextAlignment = alignment;
+            Assert.True(svc.SaveState());
+            svc.Flush();
+            svc = new SettingsService(_dir);
+            Assert.Equal(alignment, svc.Settings.LastTextAlignment);
+            Assert.Equal(alignment, AppSettings.DefaultsKeepingState(svc.Settings).LastTextAlignment);
+        }
+    }
+
+    [Fact]
+    public void UnsupportedTextAlignmentResetsToLeft()
+    {
+        Directory.CreateDirectory(_dir);
+        File.WriteAllText(Path.Combine(_dir, "settings.json"), """{"SettingsVersion":2,"LastTextAlignment":123}""");
+        Assert.Equal(TextAlignment.Left, new SettingsService(_dir).Settings.LastTextAlignment);
+    }
+
+    [Fact]
+    public void TextShortcutsLoadFromOlderSettingsAndCanBeReboundAndReset()
+    {
+        Directory.CreateDirectory(_dir);
+        File.WriteAllText(Path.Combine(_dir, "settings.json"), """{"SettingsVersion":2}""");
+        var service = new SettingsService(_dir);
+        var initial = service.Settings.Clone();
+        Assert.Equal("Enter", initial.HotkeyApplyText);
+        Assert.Equal("Shift+Enter", initial.HotkeyNewLine);
+        Assert.False(HotkeyService.SameBinding(initial.HotkeyApplyText, initial.HotkeyNewLine));
+
+        var draft = initial.Clone();
+        draft.HotkeyApplyText = "Ctrl+Enter";
+        draft.HotkeyNewLine = "Enter";
+        var merged = service.Settings.Clone();
+        merged.ApplyChanges(initial, draft);
+        Assert.True(service.Replace(merged));
+        var reopened = new SettingsService(_dir);
+        Assert.Equal("Ctrl+Enter", reopened.Settings.HotkeyApplyText);
+        Assert.Equal("Enter", reopened.Settings.HotkeyNewLine);
+
+        Assert.True(reopened.ResetToDefaults());
+        var reset = new SettingsService(_dir).Settings;
+        Assert.Equal("Enter", reset.HotkeyApplyText);
+        Assert.Equal("Shift+Enter", reset.HotkeyNewLine);
     }
 
     [Fact]

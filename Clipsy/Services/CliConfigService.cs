@@ -48,6 +48,8 @@ internal static class CliConfigService
         ["hotkey.copy"] = new(nameof(AppSettings.HotkeyCopy), Kind: Kind.OptionalHotkey),
         ["hotkey.undo"] = new(nameof(AppSettings.HotkeyUndo), Kind: Kind.OptionalHotkey),
         ["hotkey.redo"] = new(nameof(AppSettings.HotkeyRedo), Kind: Kind.OptionalHotkey),
+        ["hotkey.apply-text"] = new(nameof(AppSettings.HotkeyApplyText), Kind: Kind.OptionalHotkey),
+        ["hotkey.new-line"] = new(nameof(AppSettings.HotkeyNewLine), Kind: Kind.OptionalHotkey),
         ["hotkey.select-all"] = new(nameof(AppSettings.HotkeySelectAll), Kind: Kind.OptionalHotkey),
         ["hotkey.select-monitor"] = new(nameof(AppSettings.HotkeySelectMonitor), Kind: Kind.OptionalHotkey),
         ["hotkey.record-save"] = new(nameof(AppSettings.HotkeyRecordSilentSave), Kind: Kind.OptionalGlobalHotkey),

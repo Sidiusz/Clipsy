@@ -6,6 +6,7 @@ using Microsoft.Graphics.Canvas;
 using Microsoft.Graphics.Canvas.Geometry;
 using Microsoft.Graphics.Canvas.Text;
 using Microsoft.Graphics.Canvas.UI.Xaml;
+using Microsoft.UI.Xaml;
 using Windows.Foundation;
 using Windows.UI;
 
@@ -544,7 +545,14 @@ public sealed class DrawingController
                 FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
                 WordWrapping = CanvasWordWrapping.NoWrap,
             };
-            ds.DrawText(t.Text, V(t.Position), t.Color, fmt);
+            if (t.Alignment == TextAlignment.Left || t.MeasuredSize.Width <= 0)
+            {
+                ds.DrawText(t.Text, V(t.Position), t.Color, fmt);
+                return;
+            }
+            fmt.HorizontalAlignment = t.Alignment == TextAlignment.Center
+                ? CanvasHorizontalAlignment.Center : CanvasHorizontalAlignment.Right;
+            ds.DrawText(t.Text, t.BoundingBox, t.Color, fmt);
         }
         catch when (family != "Segoe UI")
         {

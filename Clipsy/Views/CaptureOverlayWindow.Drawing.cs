@@ -69,6 +69,7 @@ public sealed partial class CaptureOverlayWindow
                 break;
             case ToolKind.Line:
                 _mode = InteractionMode.DrawingRect;
+                _activeRectAnchor = pos;
                 _activeLineVisual = new Line
                 {
                     Stroke = new SolidColorBrush(_drawing.Settings.Color),
@@ -198,36 +199,37 @@ public sealed partial class CaptureOverlayWindow
 
     private void UpdateActiveShape(Point pos, bool constrain)
     {
+        var end = _activeArrowVisual != null || _activeLineVisual != null
+            ? ShapeGeometry.LineEnd(_activeRectAnchor, pos, constrain)
+            : ShapeGeometry.Corner(_activeRectAnchor, pos, constrain);
+        PositionBrushPreview(end);
         if (_activeArrowVisual != null)
         {
-            pos = ShapeGeometry.LineEnd(_activeRectAnchor, pos, constrain);
-            _activeArrowEnd = pos;
-            _activeArrowVisual.Data = BuildArrowGeometry(_activeRectAnchor, pos, _activeArrowVisual.StrokeThickness);
+            _activeArrowEnd = end;
+            _activeArrowVisual.Data = BuildArrowGeometry(_activeRectAnchor, end, _activeArrowVisual.StrokeThickness);
             return;
         }
 
         if (_activeLineVisual != null)
         {
-            pos = ShapeGeometry.LineEnd(new Point(_activeLineVisual.X1, _activeLineVisual.Y1), pos, constrain);
-            _activeLineVisual.X2 = pos.X;
-            _activeLineVisual.Y2 = pos.Y;
+            _activeLineVisual.X2 = end.X;
+            _activeLineVisual.Y2 = end.Y;
             return;
         }
 
         if (_activeRectVisual == null) return;
-        var bounds = ShapeGeometry.Bounds(_activeRectAnchor, pos, constrain);
+        var bounds = new Rect(_activeRectAnchor, end);
         double x = bounds.X, y = bounds.Y, w = bounds.Width, h = bounds.Height;
         Canvas.SetLeft(_activeRectVisual, x);
         Canvas.SetTop(_activeRectVisual, y);
-        // Below the stroke thickness an ellipse degenerates into a strip; hide
-        // it until dragged to a usable size to avoid the "circle = line" artifact.
-        double minSide = System.Math.Max(2.0, _activeRectVisual.StrokeThickness);
-        _activeRectVisual.Visibility = (w < minSide || h < minSide)
-            ? Visibility.Collapsed
-            : Visibility.Visible;
         _activeRectVisual.Width = w;
         _activeRectVisual.Height = h;
+        UpdateOutlineVisibility(_activeRectVisual);
     }
+
+    private static void UpdateOutlineVisibility(Shape shape)
+        => shape.Visibility = ShapeGeometry.CanDrawOutline(shape.Width, shape.Height, shape.StrokeThickness)
+            ? Visibility.Visible : Visibility.Collapsed;
 
     private void FinishActiveShape()
     {
@@ -282,7 +284,7 @@ public sealed partial class CaptureOverlayWindow
         bool isEllipse = _activeRectVisual is Ellipse;
         DrawingCanvas.Children.Remove(_activeRectVisual);
         _activeRectVisual = null;
-        if (w < 2 || h < 2) return;
+        if (!ShapeGeometry.CanDrawOutline(w, h, rectThickness)) return;
 
         if (isEllipse)
             _drawing.Add(new EllipseElement

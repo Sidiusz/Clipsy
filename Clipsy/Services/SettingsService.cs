@@ -5,6 +5,7 @@ using System.Linq;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Threading.Tasks;
+using TextAlignment = Microsoft.UI.Xaml.TextAlignment;
 
 namespace Clipsy.Services;
 
@@ -23,6 +24,7 @@ public sealed class AppSettings
     public bool RememberLastFolder { get; set; } = true;
     public string? LastScreenshotFolder { get; set; }
     public string? LastVideoFolder { get; set; }
+    public TextAlignment LastTextAlignment { get; set; } = TextAlignment.Left;
     public string UpdateInterval { get; set; } = "daily";   // hourly / daily / weekly / monthly / never
     public bool AutoDownloadUpdates { get; set; } = true;   // download installer when PC is idle
     public string LastChangelogVersion { get; set; } = "";  // version whose changelog was auto-shown
@@ -77,6 +79,8 @@ public sealed class AppSettings
     public string HotkeyCopy { get; set; } = "Ctrl+C";
     public string HotkeyUndo { get; set; } = "Ctrl+Z";
     public string HotkeyRedo { get; set; } = "Ctrl+Y";
+    public string HotkeyApplyText { get; set; } = "Enter";
+    public string HotkeyNewLine { get; set; } = "Shift+Enter";
     public string HotkeySelectAll { get; set; } = "Ctrl+A";
     public string HotkeySelectMonitor { get; set; } = "Ctrl+B";
     public string HotkeyRecordSilentSave { get; set; } = ""; // disabled by default
@@ -136,6 +140,7 @@ public sealed class AppSettings
         OcrEngineOfferShown = current.OcrEngineOfferShown,
         LastScreenshotFolder = current.LastScreenshotFolder,
         LastVideoFolder = current.LastVideoFolder,
+        LastTextAlignment = current.LastTextAlignment,
         LastChangelogVersion = current.LastChangelogVersion,
         MicrophoneMuted = current.MicrophoneMuted,
         MicrophoneStateInitialized = current.MicrophoneStateInitialized,
@@ -285,6 +290,8 @@ public sealed class SettingsService
     private static void Normalize(AppSettings s)
     {
         s.FillNullStrings();
+        if (s.LastTextAlignment is not (TextAlignment.Left or TextAlignment.Center or TextAlignment.Right))
+            s.LastTextAlignment = TextAlignment.Left;
         s.InputDisplay = (s.InputDisplay ?? new()).Normalized();
         s.Language = OneOf(s.Language, "auto", "auto", "en", "ru");
         s.Theme = OneOf(s.Theme, "auto", "auto", "dark", "light");
@@ -319,6 +326,8 @@ public sealed class SettingsService
         s.HotkeyCopy             = ValidHotkey(s.HotkeyCopy,             d.HotkeyCopy,             global: false, optional: true);
         s.HotkeyUndo             = ValidHotkey(s.HotkeyUndo,             d.HotkeyUndo,             global: false, optional: true);
         s.HotkeyRedo             = ValidHotkey(s.HotkeyRedo,             d.HotkeyRedo,             global: false, optional: true);
+        s.HotkeyApplyText        = ValidHotkey(s.HotkeyApplyText,        d.HotkeyApplyText,        global: false, optional: true);
+        s.HotkeyNewLine          = ValidHotkey(s.HotkeyNewLine,          d.HotkeyNewLine,          global: false, optional: true);
         s.HotkeySelectAll        = ValidHotkey(s.HotkeySelectAll,        d.HotkeySelectAll,        global: false, optional: true);
         s.HotkeySelectMonitor    = ValidHotkey(s.HotkeySelectMonitor,    d.HotkeySelectMonitor,    global: false, optional: true);
         if (HotkeyService.IsReservedKey(s.EyedropperModifier)) s.EyedropperModifier = d.EyedropperModifier;

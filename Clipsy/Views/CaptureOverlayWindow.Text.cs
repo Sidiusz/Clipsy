@@ -1,8 +1,10 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Clipsy.Drawing;
+using Clipsy.Services;
 using Windows.Foundation;
 using Windows.System;
 using Windows.UI;
@@ -18,13 +20,10 @@ public sealed partial class CaptureOverlayWindow
     // CommitText agree on the visual offset between the box and the glyph.
     private static readonly Thickness TextEntryPadding = new(4, 2, 4, 2);
 
-    // Drag handle above the active TextBox to move in-progress text before
-    // commit; tracked so CancelText / CommitText can remove it.
-    private Border? _activeDragHandle;
     private bool _draggingActiveText;
     private Point _dragStartPointer;
-    private double _dragStartTbLeft;
-    private double _dragStartTbTop;
+    private Point _dragStartAnchor;
+    private double _textEntryLeft;
 
     private void StartTextEntry(Point pos)
     {
@@ -32,12 +31,18 @@ public sealed partial class CaptureOverlayWindow
         if (_activeTextBox != null) CommitText();
 
         var family = new Microsoft.UI.Xaml.Media.FontFamily(_drawing.Settings.TextFont);
-        var (glyphW, glyphH) = MeasureGlyph("M", _drawing.Settings.TextSize, family);
+        var (glyphW, glyphH) = MeasureText("A", _drawing.Settings.TextSize, family);
+        TextTools.Visibility = Visibility.Visible;
+        TextTools.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
 
         var tb = new TextBox
         {
-            MinWidth = 80,
-            AcceptsReturn = false,
+            MinWidth = TextTools.DesiredSize.Width,
+            Width = TextTools.DesiredSize.Width,
+            AcceptsReturn = true,
+            // Constrain the inner viewport to the full line width measured in ResizeTextEntry.
+            // NoWrap retains the old scroll extent when a right-aligned line shrinks.
+            TextWrapping = TextWrapping.Wrap,
             Background = new SolidColorBrush(Color.FromArgb(160, 0, 0, 0)),
             Foreground = new SolidColorBrush(_drawing.Settings.Color),
             BorderBrush = new SolidColorBrush(_drawing.Settings.Color),
@@ -50,16 +55,15 @@ public sealed partial class CaptureOverlayWindow
         };
         // Scoped styles override the app-global font pinned on the inner text host.
         InstallScopedFont(tb, family);
-        // Offset so the first glyph's center sits on the click point; re-adjusts
-        // on the first keystroke once the typed character is known.
-        double tbLeft = pos.X - TextEntryPadding.Left - glyphW / 2;
-        double tbTop  = pos.Y - TextEntryPadding.Top  - glyphH / 2;
-        Canvas.SetLeft(tb, tbLeft);
-        Canvas.SetTop(tb,  tbTop);
-        DrawingCanvas.Children.Add(tb);
         _activeTextBox = tb;
-        _activeTextAnchor = pos;
-        _activeTextAnchorApplied = false;
+        var alignment = SettingsService.Instance.Settings.LastTextAlignment;
+        // Place the first glyph under the cursor even when restoring center or right alignment.
+        _textEntryLeft = TextElement.AlignedLeft(pos.X - glyphW / 2 - TextEntryPadding.Left,
+            glyphW + TextEntryPadding.Left + TextEntryPadding.Right, tb.MinWidth, alignment);
+        Canvas.SetTop(tb, pos.Y - glyphH / 2 - TextEntryPadding.Top);
+        DrawingCanvas.Children.Add(tb);
+        tb.SizeChanged += (_, _) => { if (_activeTextBox == tb) PositionTextTools(tb); };
+        SetTextAlignment(tb, alignment);
         _liveFontApplied = false;
         tb.LostFocus += (_, _) =>
         {
@@ -68,12 +72,33 @@ public sealed partial class CaptureOverlayWindow
             if (_activeTextBox != tb || _draggingActiveText) return;
             CommitText();
         };
-        tb.KeyDown += (_, ke) =>
+        tb.PreviewKeyDown += (_, ke) =>
         {
-            if (ke.Key == VirtualKey.Enter) { ke.Handled = true; CommitText(); }
-            else if (ke.Key == VirtualKey.Escape) { ke.Handled = true; CancelText(); }
+            if (_activeTextBox != tb) return;
+            var hotkeys = SettingsService.Instance.Settings;
+            if (ke.Key == VirtualKey.Escape)
+            {
+                ke.Handled = true;
+                CancelText();
+            }
+            else if (HotkeyService.MatchesBinding(hotkeys.HotkeyApplyText, ke.Key))
+            {
+                ke.Handled = true;
+                CommitText();
+            }
+            else if (HotkeyService.MatchesBinding(hotkeys.HotkeyNewLine, ke.Key))
+            {
+                ke.Handled = true;
+                InsertLineBreak(tb);
+            }
+            else if (ke.Key == VirtualKey.Enter)
+            {
+                // A remapped Enter must not trigger the TextBox's built-in newline.
+                ke.Handled = true;
+            }
         };
-        tb.TextChanged += OnActiveTextBoxTextChanged;
+        // TextChanged can arrive a frame after WinUI has scrolled to the new caret.
+        tb.TextChanging += OnActiveTextBoxTextChanging;
         // The built-in clear (X) button scales with font size and sits off-screen
         // when text overflows; hide it once the template is realized.
         tb.Loaded += (_, _) => HideTextBoxClearButton(tb);
@@ -83,36 +108,16 @@ public sealed partial class CaptureOverlayWindow
         tb.PointerReleased += (_, ev) => ev.Handled = true;
         DrawingCanvas.IsHitTestVisible = true;
 
-        // Drag handle: small pill above the textbox; click-drag moves it. Neutral
-        // grey + Move glyph so it doesn't read as a close/danger button.
-        var handle = new Border
-        {
-            Background = new SolidColorBrush(Color.FromArgb(0xE0, 0x2E, 0x2E, 0x32)),
-            BorderBrush = new SolidColorBrush(Color.FromArgb(0xFF, 0x60, 0x60, 0x66)),
-            BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(6),
-            Padding = new Thickness(10, 5, 10, 5),
-            Child = new FontIcon
-            {
-                Glyph = "\uE7C2", // Move glyph (escaped so it survives editors)
-                FontFamily = new Microsoft.UI.Xaml.Media.FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"),
-                FontSize = 16,
-                Foreground = new SolidColorBrush(Microsoft.UI.Colors.White),
-            },
-        };
-        Canvas.SetLeft(handle, tbLeft);
-        Canvas.SetTop(handle, tbTop - 30); // sit just above the box
-        DrawingCanvas.Children.Add(handle);
-        _activeDragHandle = handle;
-
-        handle.PointerPressed += OnDragHandlePressed;
-        handle.PointerMoved   += OnDragHandleMoved;
-        handle.PointerReleased += OnDragHandleReleased;
-        handle.PointerCaptureLost += (_, _) => _draggingActiveText = false;
-
         tb.Focus(FocusState.Programmatic);
         // The inner text view is realized on focus; re-apply the font once it exists.
         DispatcherQueue.TryEnqueue(() => ReapplyLiveFont(tb));
+    }
+
+    private static void InsertLineBreak(TextBox box)
+    {
+        int start = box.SelectionStart;
+        box.SelectedText = "\r";
+        box.Select(start + 1, 0);
     }
 
     private bool _liveFontApplied;
@@ -161,37 +166,92 @@ public sealed partial class CaptureOverlayWindow
         }
     }
 
+    private void OnTextAlignmentClick(object sender, RoutedEventArgs e)
+    {
+        if (_activeTextBox is not { } tb || sender is not ToggleButton button) return;
+        SetTextAlignment(tb, button == TextAlignCenter ? TextAlignment.Center :
+            button == TextAlignRight ? TextAlignment.Right : TextAlignment.Left);
+    }
+
+    private void SetTextAlignment(TextBox tb, TextAlignment alignment)
+    {
+        TextAlignLeft.IsChecked = alignment == TextAlignment.Left;
+        TextAlignCenter.IsChecked = alignment == TextAlignment.Center;
+        TextAlignRight.IsChecked = alignment == TextAlignment.Right;
+        tb.TextAlignment = alignment;
+        if (tb.Width > tb.MinWidth) ResizeTextEntry(tb);
+        else PositionTextEntry(tb);
+    }
+
+    private void ResizeTextEntry(TextBox tb)
+    {
+        var text = tb.Text.ReplaceLineEndings("\n");
+        var (textWidth, textHeight) = MeasureText(text, tb.FontSize, tb.FontFamily);
+        if (text.Contains('\t'))
+            textWidth = Math.Max(textWidth, MeasureTabbedLines(text, tb));
+        double required = textWidth + tb.Padding.Left + tb.Padding.Right
+            + tb.BorderThickness.Left + tb.BorderThickness.Right;
+        double width = TextElement.EditorWidth(tb.MinWidth, required, tb.TextAlignment,
+            tb.XamlRoot?.RasterizationScale ?? 1);
+        // Only explicit line breaks should change the height, even while the previous width is in use.
+        double height = Math.Max(32, Math.Ceiling(textHeight) + tb.Padding.Top + tb.Padding.Bottom
+            + tb.BorderThickness.Top + tb.BorderThickness.Bottom);
+        tb.MinHeight = tb.MaxHeight = height;
+        if (tb.Width != width) tb.Width = width;
+        PositionTextEntry(tb);
+    }
+
+    private void PositionTextEntry(TextBox tb)
+    {
+        // Only the width beyond the original field changes sides when switching alignment.
+        Canvas.SetLeft(tb, TextElement.AlignedLeft(_textEntryLeft, tb.MinWidth, tb.Width, tb.TextAlignment));
+        PositionTextTools(tb);
+    }
+
+    private static double MeasureTabbedLines(string text, TextBox tb)
+    {
+        // The editor uses half-inch tab stops. TextBlock's font-dependent stops can be narrower.
+        const double tabStep = 48;
+        double widest = 0;
+        foreach (string line in text.Split('\n'))
+        {
+            if (!line.Contains('\t')) continue;
+            double end = 0;
+            foreach (string part in line.Split('\t'))
+            {
+                end += MeasureText(part, tb.FontSize, tb.FontFamily).w;
+                widest = Math.Max(widest, end);
+                end = (Math.Floor(end / tabStep) + 1) * tabStep;
+            }
+        }
+        return widest + 1; // Leave room for the caret.
+    }
+
+    private void PositionTextTools(TextBox tb)
+    {
+        double top = Canvas.GetTop(tb);
+        var size = TextTools.DesiredSize;
+        Canvas.SetLeft(TextTools, Math.Clamp(_textEntryLeft, 0, Math.Max(0, RootGrid.ActualWidth - size.Width)));
+        Canvas.SetTop(TextTools, top >= size.Height + 4 ? top - size.Height - 4 : top + tb.ActualHeight + 4);
+    }
+
     private void OnDragHandlePressed(object sender, PointerRoutedEventArgs e)
     {
         if (_activeTextBox == null || sender is not UIElement el) return;
         _draggingActiveText = true;
         _dragStartPointer = e.GetCurrentPoint(DrawingCanvas).Position;
-        _dragStartTbLeft = Canvas.GetLeft(_activeTextBox);
-        _dragStartTbTop  = Canvas.GetTop(_activeTextBox);
+        _dragStartAnchor = new Point(_textEntryLeft, Canvas.GetTop(_activeTextBox));
         el.CapturePointer(e.Pointer);
         e.Handled = true;
     }
 
     private void OnDragHandleMoved(object sender, PointerRoutedEventArgs e)
     {
-        if (!_draggingActiveText || _activeTextBox == null || _activeDragHandle == null) return;
+        if (!_draggingActiveText || _activeTextBox == null) return;
         var p = e.GetCurrentPoint(DrawingCanvas).Position;
-        double dx = p.X - _dragStartPointer.X;
-        double dy = p.Y - _dragStartPointer.Y;
-        double newLeft = _dragStartTbLeft + dx;
-        double newTop  = _dragStartTbTop  + dy;
-        Canvas.SetLeft(_activeTextBox, newLeft);
-        Canvas.SetTop(_activeTextBox,  newTop);
-        Canvas.SetLeft(_activeDragHandle, newLeft);
-        Canvas.SetTop(_activeDragHandle, newTop - 30);
-        // Move the anchor too so future re-centering on first keystroke
-        // (if it hasn't fired yet) stays consistent with the new position.
-        _activeTextAnchor = new Point(
-            _activeTextAnchor.X + dx,
-            _activeTextAnchor.Y + dy);
-        _dragStartPointer = p;
-        _dragStartTbLeft = newLeft;
-        _dragStartTbTop  = newTop;
+        _textEntryLeft = _dragStartAnchor.X + p.X - _dragStartPointer.X;
+        Canvas.SetTop(_activeTextBox, _dragStartAnchor.Y + p.Y - _dragStartPointer.Y);
+        PositionTextEntry(_activeTextBox);
         e.Handled = true;
     }
 
@@ -205,40 +265,19 @@ public sealed partial class CaptureOverlayWindow
         e.Handled = true;
     }
 
-    private Point _activeTextAnchor;
-    private bool  _activeTextAnchorApplied;
-
-    private void OnActiveTextBoxTextChanged(object sender, TextChangedEventArgs e)
+    private void OnActiveTextBoxTextChanging(TextBox sender, TextBoxTextChangingEventArgs e)
     {
-        if (_activeTextBox == null) return;
+        if (_activeTextBox == null || !ReferenceEquals(sender, _activeTextBox)) return;
         // First keystroke realizes the text view; force the picked font onto it.
         if (!_liveFontApplied) ReapplyLiveFont(_activeTextBox);
-        if (_activeTextAnchorApplied) return;
-        var text = _activeTextBox.Text;
-        if (string.IsNullOrEmpty(text)) return;
-        // Re-measure with the actual first character so off-width glyphs
-        // (e.g. "i" vs "M") still end up centered on the click point.
-        var family = _activeTextBox.FontFamily;
-        var (gw, gh) = MeasureGlyph(text[0].ToString(), _activeTextBox.FontSize, family);
-        double newLeft = _activeTextAnchor.X - TextEntryPadding.Left - gw / 2;
-        double newTop  = _activeTextAnchor.Y - TextEntryPadding.Top  - gh / 2;
-        Canvas.SetLeft(_activeTextBox, newLeft);
-        Canvas.SetTop(_activeTextBox,  newTop);
-        // Move the handle with the box; it was anchored to the pre-recenter
-        // position and visibly jumped apart on the first keystroke.
-        if (_activeDragHandle != null)
-        {
-            Canvas.SetLeft(_activeDragHandle, newLeft);
-            Canvas.SetTop(_activeDragHandle, newTop - 30);
-        }
-        _activeTextAnchorApplied = true;
+        ResizeTextEntry(_activeTextBox);
     }
 
-    private static (double w, double h) MeasureGlyph(string ch, double size, Microsoft.UI.Xaml.Media.FontFamily family)
+    private static (double w, double h) MeasureText(string text, double size, Microsoft.UI.Xaml.Media.FontFamily family)
     {
         var probe = new TextBlock
         {
-            Text = ch,
+            Text = text,
             FontSize = size,
             FontFamily = family,
             FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
@@ -273,54 +312,43 @@ public sealed partial class CaptureOverlayWindow
     private void CommitText()
     {
         if (_activeTextBox == null) return;
-        var text = _activeTextBox.Text ?? string.Empty;
-        // Preserve the TextBox's internal padding so the committed TextBlock
-        // glyph sits at the same on-screen position as it did during entry.
-        double x = Canvas.GetLeft(_activeTextBox) + TextEntryPadding.Left;
-        double y = Canvas.GetTop(_activeTextBox)  + TextEntryPadding.Top;
-        var owning = _activeTextBox;
-        var family = owning.FontFamily;
-        owning.TextChanged -= OnActiveTextBoxTextChanged;
-        _activeTextBox = null;
-        DrawingCanvas.Children.Remove(owning);
-        if (_activeDragHandle != null)
-        {
-            DrawingCanvas.Children.Remove(_activeDragHandle);
-            _activeDragHandle = null;
-        }
-        DrawingCanvas.IsHitTestVisible = false;
+        var text = _activeTextBox.Text.ReplaceLineEndings("\n");
+        var alignment = _activeTextBox.TextAlignment;
+        // Preserve the visible alignment even for text shorter than the editor's minimum width.
+        double left = Canvas.GetLeft(_activeTextBox) + TextEntryPadding.Left;
+        double width = _activeTextBox.Width - TextEntryPadding.Left - TextEntryPadding.Right;
+        double y = Canvas.GetTop(_activeTextBox) + TextEntryPadding.Top;
+        var family = _activeTextBox.FontFamily;
+        CancelText();
         if (string.IsNullOrWhiteSpace(text)) return;
-        // Measure with an off-tree TextBlock; the committed glyph itself renders
-        // on the GPU canvas, not as a XAML node.
-        var probe = new TextBlock
-        {
-            Text = text,
-            FontFamily = family,
-            FontSize = _drawing.Settings.TextSize,
-            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-        };
-        probe.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        var (textWidth, textHeight) = MeasureText(text, _drawing.Settings.TextSize, family);
         _drawing.Add(new TextElement
         {
-            Position = new Point(x, y),
+            Position = new Point(TextElement.AlignedLeft(left, width, textWidth, alignment), y),
+            Alignment = alignment,
             Text = text,
             FontSize = _drawing.Settings.TextSize,
             FontFamily = _drawing.Settings.TextFont,
-            MeasuredSize = probe.DesiredSize,
+            MeasuredSize = new Size(textWidth, textHeight),
             Color = _drawing.Settings.Color,
         });
+        var service = SettingsService.Instance;
+        if (service.Settings.LastTextAlignment != alignment)
+        {
+            service.Settings.LastTextAlignment = alignment;
+            service.SaveState();
+        }
     }
 
     private void CancelText()
     {
         if (_activeTextBox == null) return;
-        DrawingCanvas.Children.Remove(_activeTextBox);
+        var tb = _activeTextBox;
         _activeTextBox = null;
-        if (_activeDragHandle != null)
-        {
-            DrawingCanvas.Children.Remove(_activeDragHandle);
-            _activeDragHandle = null;
-        }
+        tb.TextChanging -= OnActiveTextBoxTextChanging;
+        DrawingCanvas.Children.Remove(tb);
+        TextTools.Visibility = Visibility.Collapsed;
+        _draggingActiveText = false;
         DrawingCanvas.IsHitTestVisible = false;
     }
 }

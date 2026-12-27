@@ -96,6 +96,7 @@ public sealed partial class CaptureOverlayWindow
             }
             if (lmb)
             {
+                if (IsShapeTool || _drawing.Settings.Tool == ToolKind.Pencil) PositionBrushPreview(pos);
                 StartToolPress(pos, e.Pointer);
                 e.Handled = true;
                 return;
@@ -195,19 +196,17 @@ public sealed partial class CaptureOverlayWindow
             QueueMagnifierUpdate(pos);
             return;
         }
-        var local = new Point(pos.X - _selectionRect.X, pos.Y - _selectionRect.Y);
         if (_drawing.Settings.Tool is ToolKind.Pencil or ToolKind.Rectangle or ToolKind.Ellipse or ToolKind.Line or ToolKind.Arrow)
         {
-            _pencilPreview.Visibility = Visibility.Visible;
             _textPreview.Visibility = Visibility.Collapsed;
-            Canvas.SetLeft(_pencilPreview, local.X - _pencilPreview.Width / 2);
-            Canvas.SetTop(_pencilPreview, local.Y - _pencilPreview.Height / 2);
+            if (_mode != InteractionMode.DrawingRect) PositionBrushPreview(pos);
         }
         else if (_drawing.Settings.Tool == ToolKind.Text && _activeTextBox == null)
         {
             _pencilPreview.Visibility = Visibility.Collapsed;
             _textPreview.Visibility = Visibility.Visible;
             EnsureTextPreviewMetrics();
+            var local = new Point(pos.X - SelectionTranslate.X, pos.Y - SelectionTranslate.Y);
             Canvas.SetLeft(_textPreview, local.X - _textPreviewMeasureWidth / 2);
             Canvas.SetTop(_textPreview, local.Y - _textPreviewMeasureHeight / 2);
         }
@@ -283,7 +282,7 @@ public sealed partial class CaptureOverlayWindow
         catch { /* keep the current family */ }
 
         (_textPreviewMeasureWidth, _textPreviewMeasureHeight) =
-            MeasureGlyph(_textPreview.Text, size, _textPreview.FontFamily);
+            MeasureText(_textPreview.Text, size, _textPreview.FontFamily);
         _textPreviewMeasureFont = font;
         _textPreviewMeasureSize = size;
     }
@@ -442,6 +441,7 @@ public sealed partial class CaptureOverlayWindow
                 break;
             case InteractionMode.DrawingRect:
                 FinishActiveShape();
+                PositionBrushPreview(pos);
                 break;
             case InteractionMode.Erasing:
                 _drawing.EndEdit();
@@ -477,6 +477,7 @@ public sealed partial class CaptureOverlayWindow
         {
             _drawing.Settings.BrushSize = System.Math.Clamp(_drawing.Settings.BrushSize + step, 1.0, 64.0);
             _activeTextBox.FontSize = _drawing.Settings.TextSize;
+            ResizeTextEntry(_activeTextBox);
             e.Handled = true;
             return;
         }
@@ -497,9 +498,12 @@ public sealed partial class CaptureOverlayWindow
             _drawing.SetActiveThickness(_drawing.Settings.PencilThickness);
         }
         if (_activeRectVisual != null)
+        {
             _activeRectVisual.StrokeThickness = _drawing.Settings.Tool == ToolKind.Ellipse
                 ? _drawing.Settings.EllipseThickness
                 : _drawing.Settings.RectangleThickness;
+            UpdateOutlineVisibility(_activeRectVisual);
+        }
         if (_activeLineVisual != null)
             _activeLineVisual.StrokeThickness = _drawing.Settings.LineThickness;
         if (_activeArrowVisual != null)
@@ -511,11 +515,23 @@ public sealed partial class CaptureOverlayWindow
         e.Handled = true;
     }
 
+    private Point _brushPreviewCenter;
+
+    private void PositionBrushPreview(Point center)
+    {
+        // The preview lives inside the pixel-snapped selection, while shapes use root coordinates.
+        _brushPreviewCenter = center;
+        Canvas.SetLeft(_pencilPreview, center.X - SelectionTranslate.X - _pencilPreview.Width / 2);
+        Canvas.SetTop(_pencilPreview, center.Y - SelectionTranslate.Y - _pencilPreview.Height / 2);
+        _pencilPreview.Visibility = Visibility.Visible;
+    }
+
     private void UpdatePreviewForThickness(double _thickness)
     {
         var d = _drawing.Settings.PreviewDiameter;
         _pencilPreview.Width = d;
         _pencilPreview.Height = d;
+        if (_pencilPreview.Visibility == Visibility.Visible) PositionBrushPreview(_brushPreviewCenter);
     }
 
     private void OnRootRightTapped(object sender, RightTappedRoutedEventArgs e)

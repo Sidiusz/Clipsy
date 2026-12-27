@@ -966,6 +966,8 @@ public sealed partial class SettingsWindow : Window
         if (_draft.HotkeyCopy != _initial.HotkeyCopy) _dirty.Add("hk-copy");
         if (_draft.HotkeyUndo != _initial.HotkeyUndo) _dirty.Add("hk-undo");
         if (_draft.HotkeyRedo != _initial.HotkeyRedo) _dirty.Add("hk-redo");
+        if (_draft.HotkeyApplyText != _initial.HotkeyApplyText) _dirty.Add("hk-apply-text");
+        if (_draft.HotkeyNewLine != _initial.HotkeyNewLine) _dirty.Add("hk-new-line");
         if (_draft.HotkeySelectAll != _initial.HotkeySelectAll) _dirty.Add("hk-select-all");
         if (_draft.HotkeySelectMonitor != _initial.HotkeySelectMonitor) _dirty.Add("hk-select-monitor");
         if (_draft.HotkeyRecordSilentSave != _initial.HotkeyRecordSilentSave) _dirty.Add("hk-record-save");

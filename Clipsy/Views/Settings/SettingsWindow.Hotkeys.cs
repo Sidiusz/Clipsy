@@ -72,6 +72,8 @@ public sealed partial class SettingsWindow
             case "copy": _draft.HotkeyCopy = binding; break;
             case "undo": _draft.HotkeyUndo = binding; break;
             case "redo": _draft.HotkeyRedo = binding; break;
+            case "apply-text": _draft.HotkeyApplyText = binding; break;
+            case "new-line": _draft.HotkeyNewLine = binding; break;
             case "select-all": _draft.HotkeySelectAll = binding; break;
             case "select-monitor": _draft.HotkeySelectMonitor = binding; break;
             case "record-save": _draft.HotkeyRecordSilentSave = binding; break;
@@ -89,6 +91,8 @@ public sealed partial class SettingsWindow
         "copy" => s.HotkeyCopy,
         "undo" => s.HotkeyUndo,
         "redo" => s.HotkeyRedo,
+        "apply-text" => s.HotkeyApplyText,
+        "new-line" => s.HotkeyNewLine,
         "select-all" => s.HotkeySelectAll,
         "select-monitor" => s.HotkeySelectMonitor,
         "record-save" => s.HotkeyRecordSilentSave,
@@ -114,6 +118,8 @@ public sealed partial class SettingsWindow
             ("quick-screenshot", "HkQuickScreenshot", _draft.HotkeyQuickScreenshot, null),
             ("undo", "HkUndo", _draft.HotkeyUndo, "HkGroupEditing"),
             ("redo", "HkRedo", _draft.HotkeyRedo, null),
+            ("apply-text", "HkApplyText", _draft.HotkeyApplyText, null),
+            ("new-line", "HkNewLine", _draft.HotkeyNewLine, null),
             ("save-silent", "HkSaveSilent", _draft.HotkeyScreenshotSilent, "HkGroupScreenshot"),
             ("copy", "HkCopy", _draft.HotkeyCopy, null),
             ("select-all", "HkSelectAll", _draft.HotkeySelectAll, null),
@@ -173,8 +179,9 @@ public sealed partial class SettingsWindow
             b.BorderBrush = ThemeService.GetBrush("ClipsyAccentBrush", Content as FrameworkElement);
         }
         catch { }
-        Content.KeyDown -= OnRebindKeyDown;
-        Content.KeyDown += OnRebindKeyDown;
+        // Capture Enter before the focused rebind button treats it as a click.
+        Content.PreviewKeyDown -= OnRebindKeyDown;
+        Content.PreviewKeyDown += OnRebindKeyDown;
         Content.KeyUp -= OnRebindKeyUp;
         Content.KeyUp += OnRebindKeyUp;
     }
@@ -275,7 +282,7 @@ public sealed partial class SettingsWindow
         _listeningButton = null;
         _listeningKey = null;
         _listeningContent = null;
-        Content.KeyDown -= OnRebindKeyDown;
+        Content.PreviewKeyDown -= OnRebindKeyDown;
         Content.KeyUp -= OnRebindKeyUp;
     }
 

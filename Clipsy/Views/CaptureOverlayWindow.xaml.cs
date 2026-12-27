@@ -85,6 +85,8 @@ public sealed partial class CaptureOverlayWindow : Window
         InitializeComponent();
 
         InitializeColorPicker();
+        TextTools.PointerPressed += (_, e) => e.Handled = true;
+        TextDragHandle.PointerCaptureLost += (_, _) => _draggingActiveText = false;
 
         this.SystemBackdrop = null;
 
@@ -379,6 +381,10 @@ public sealed partial class CaptureOverlayWindow : Window
         ToolTipService.SetToolTip(LineBtn,    Strings.Get("TipLine"));
         if (ArrowBtn != null) ToolTipService.SetToolTip(ArrowBtn, Strings.Get("TipArrow"));
         ToolTipService.SetToolTip(TextBtn,    Strings.Get("TipText"));
+        ToolTipService.SetToolTip(TextDragHandle, Strings.Get("TipMoveText"));
+        ToolTipService.SetToolTip(TextAlignLeft, Strings.Get("TipAlignLeft"));
+        ToolTipService.SetToolTip(TextAlignCenter, Strings.Get("TipAlignCenter"));
+        ToolTipService.SetToolTip(TextAlignRight, Strings.Get("TipAlignRight"));
         ToolTipService.SetToolTip(ShapesBtn,  Strings.Get("TipShapes"));
         ToolTipService.SetToolTip(OcrBtn,     Strings.Get("TipOcr"));
         if (MoveBtn != null) ToolTipService.SetToolTip(MoveBtn, Strings.Get("TipMove"));

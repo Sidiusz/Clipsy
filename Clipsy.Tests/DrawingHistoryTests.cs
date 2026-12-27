@@ -1,4 +1,5 @@
 using Clipsy.Drawing;
+using Microsoft.UI.Xaml;
 using Windows.Foundation;
 using Xunit;
 
@@ -68,6 +69,79 @@ public class DrawingHistoryTests
         Assert.Empty(d.Elements);
         Assert.True(d.Undo());
         Assert.Equal(2, d.Elements.Count);
+    }
+
+    [Fact]
+    public void TextStartsLeftAligned()
+        => Assert.Equal(TextAlignment.Left, new TextElement { Position = default, Text = "A" }.Alignment);
+
+    [Theory]
+    [InlineData(TextAlignment.Left, 120)]
+    [InlineData(TextAlignment.Center, 150)]
+    [InlineData(TextAlignment.Right, 180)]
+    public void TextAlignsInsideFixedFieldAndSurvivesMoveAndUndo(TextAlignment alignment, double left)
+    {
+        var d = new DrawingController();
+        var text = new TextElement
+        {
+            Position = new Point(TextElement.AlignedLeft(120, 140, 80, alignment), 10),
+            Text = "Wide\nI", Alignment = alignment, MeasuredSize = new Size(80, 40),
+        };
+        d.Add(text);
+        var copy = (TextElement)text.Clone();
+        Assert.Equal(alignment, copy.Alignment);
+        Assert.Equal(new Rect(left, 10, 80, 40), copy.BoundingBox);
+        text.Offset(15, 3);
+        d.RecordMove(text, 15, 3);
+        Assert.True(d.Undo());
+        Assert.Equal(copy.BoundingBox, text.BoundingBox);
+        Assert.True(d.Redo());
+        Assert.Equal(alignment, text.Alignment);
+        Assert.Equal(new Rect(left + 15, 13, 80, 40), text.BoundingBox);
+    }
+
+    [Theory]
+    [InlineData(TextAlignment.Left, 120)]
+    [InlineData(TextAlignment.Center, 79.5)]
+    [InlineData(TextAlignment.Right, 39)]
+    public void TextFieldGrowsAndShrinksAroundTheSelectedEdge(TextAlignment alignment, double expected)
+    {
+        double left = TextElement.AlignedLeft(120, 155, 236, alignment);
+        Assert.Equal(expected, left);
+        Assert.Equal(left, TextElement.AlignedLeft(left, 236, 236, alignment));
+        Assert.Equal(120, TextElement.AlignedLeft(left, 236, 155, alignment));
+    }
+
+    [Fact]
+    public void CenteredEditorKeepsBothEdgesOnThePixelGridWhileTypingAndDeleting()
+    {
+        foreach (double scale in new[] { 1, 1.25, 1.5, 2 })
+        {
+            double minimum = Math.Round(155 * scale) / scale;
+            double width = minimum;
+            foreach (double required in new[] { 156.1, 171, 172, 190.5, 186, 171, 156.1, 110 })
+            {
+                double next = TextElement.EditorWidth(minimum, required, TextAlignment.Center, scale);
+                double edgeMovement = (next - width) * scale / 2;
+                Assert.Equal(Math.Round(edgeMovement), edgeMovement, 6);
+                Assert.InRange(next, Math.Max(required, minimum), Math.Max(required, minimum) + 2 / scale);
+                width = next;
+            }
+            Assert.Equal(minimum, width);
+        }
+    }
+
+    [Theory]
+    [InlineData(TextAlignment.Left, 120, 120)]
+    [InlineData(TextAlignment.Center, 80, 70)]
+    [InlineData(TextAlignment.Right, 40, 20)]
+    public void SwitchingAlignmentRepositionsExistingOverflowAroundOriginalField(
+        TextAlignment alignment, double expectedLeft, double expectedAfterTyping)
+    {
+        Assert.Equal(120, TextElement.AlignedLeft(120, 155, 155, alignment));
+        Assert.Equal(expectedLeft, TextElement.AlignedLeft(120, 155, 235, alignment));
+        Assert.Equal(expectedAfterTyping, TextElement.AlignedLeft(120, 155, 255, alignment));
+        Assert.Equal(237, TextElement.EditorWidth(155, 236, TextAlignment.Center, 1));
     }
 
     [Fact]
