@@ -1,80 +1,131 @@
 #pragma once
 #include <atlbase.h>
+#include <atomic>
 #include <d3d11.h>
 #include <mfapi.h>
 #include <mfidl.h>
-#include <mftransform.h>
-#include <mferror.h>
+#include <new>
+#include "FramePacing.h"
 
-// Владелец текстуры – семпл Media Foundation. Аллокатор возвращает его
-// в пул, когда асинхронный потребитель отпустит последнюю ссылку.
-// По одному только номеру кадра момент повторного использования неизвестен.
+// The system sample allocator can block the capture thread for hundreds of
+// milliseconds under GPU contention. Keep our own render targets and return
+// each one only when Media Foundation releases its tracked sample.
 class VideoSurfaces final {
-    CComPtr<IMFVideoSampleAllocatorEx> allocator;
-    CComPtr<IMFSample> pending;
-    CComPtr<ID3D11Texture2D> texture;
-    UINT width = 0, height = 0;
+    struct Slot : IMFAsyncCallback {
+        std::atomic<ULONG> refs{ 1 };
 
-    HRESULT GetSurface() {
+        HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid, void** result) override {
+            if (!result) return E_POINTER;
+            *result = nullptr;
+            if (iid != __uuidof(IUnknown) && iid != __uuidof(IMFAsyncCallback)) return E_NOINTERFACE;
+            *result = static_cast<IMFAsyncCallback*>(this);
+            AddRef();
+            return S_OK;
+        }
+        ULONG STDMETHODCALLTYPE AddRef() override { return ++refs; }
+        ULONG STDMETHODCALLTYPE Release() override {
+            const ULONG count = --refs;
+            if (!count) delete this;
+            return count;
+        }
+
+        CComPtr<ID3D11Texture2D> texture;
+        std::atomic<bool> busy{ false };
+
+        HRESULT STDMETHODCALLTYPE GetParameters(DWORD*, DWORD*) override { return E_NOTIMPL; }
+        HRESULT STDMETHODCALLTYPE Invoke(IMFAsyncResult*) override {
+            // A late callback owns only this slot, never the recorder or its next session.
+            busy.store(false, std::memory_order_release);
+            return S_OK;
+        }
+    };
+
+    CComPtr<Slot> slots[FramePacing::MaxVideoSurfaces];
+    unsigned capacity = 0;
+    CComPtr<ID3D11Device> device;
+    CComPtr<IMFSample> pending;
+    ID3D11Texture2D* target = nullptr;
+    D3D11_TEXTURE2D_DESC desc{};
+
+    unsigned overflow = 0;
+    bool transient = false;
+
+    // When MF still owns every slot, render into the new texture directly.
+    // Its sample owns the buffer until the last asynchronous reader is done.
+    HRESULT Prepare(Slot* slot) {
+        CComPtr<ID3D11Texture2D> texture;
+        if (slot) texture = slot->texture;
+        if (!texture) {
+            RETURN_ON_BAD_HR(device->CreateTexture2D(&desc, nullptr, &texture));
+            if (slot) slot->texture = texture;
+        }
         CComPtr<IMFMediaBuffer> buffer;
-        RETURN_ON_BAD_HR(pending->GetBufferByIndex(0, &buffer));
-        CComQIPtr<IMFDXGIBuffer> surface(buffer);
-        CComQIPtr<IMF2DBuffer> plane(buffer);
-        if (!surface || !plane) return E_NOINTERFACE;
-        DWORD length = 0;
-        RETURN_ON_BAD_HR(plane->GetContiguousLength(&length));
-        RETURN_ON_BAD_HR(buffer->SetCurrentLength(length));
-        RETURN_ON_BAD_HR(surface->GetResource(IID_PPV_ARGS(&texture)));
-        D3D11_TEXTURE2D_DESC desc{};
-        texture->GetDesc(&desc);
-        if (desc.Width != width || desc.Height != height || desc.Format != DXGI_FORMAT_B8G8R8A8_UNORM ||
-            desc.SampleDesc.Count != 1 || desc.MipLevels != 1 || desc.ArraySize != 1 ||
-            !(desc.BindFlags & D3D11_BIND_RENDER_TARGET)) return E_INVALIDARG;
+        RETURN_ON_BAD_HR(MFCreateDXGISurfaceBuffer(__uuidof(ID3D11Texture2D), texture, 0, FALSE, &buffer));
+        RETURN_ON_BAD_HR(buffer->SetCurrentLength(desc.Width * desc.Height * 4));
+        CComPtr<IMFSample> sample;
+        if (slot) {
+            CComPtr<IMFTrackedSample> tracked;
+            RETURN_ON_BAD_HR(MFCreateTrackedSample(&tracked));
+            RETURN_ON_BAD_HR(tracked->QueryInterface(IID_PPV_ARGS(&sample)));
+            RETURN_ON_BAD_HR(sample->AddBuffer(buffer));
+            RETURN_ON_BAD_HR(tracked->SetAllocator(slot, nullptr));
+            slot->busy.store(true, std::memory_order_relaxed);
+        } else {
+            RETURN_ON_BAD_HR(MFCreateSample(&sample));
+            RETURN_ON_BAD_HR(sample->AddBuffer(buffer));
+            ++overflow;
+        }
+        transient = !slot;
+        target = texture;
+        pending.Attach(sample.Detach());
         return S_OK;
     }
 
 public:
+    bool UsedTransient() const { return device && transient; }
+
     void Reset() {
-        texture.Release();
+        if (overflow) LOG_INFO(L"Display MF overflow: %u direct allocations", overflow);
+        overflow = 0;
+        transient = false;
+        target = nullptr;
         pending.Release();
-        allocator.Release();
-        width = height = 0;
+        for (auto& slot : slots) slot.Release();
+        device.Release();
     }
 
-    HRESULT Open(IMFDXGIDeviceManager* manager, IMFMediaType* type, UINT w, UINT h) {
+    HRESULT Open(ID3D11Device* owner, UINT w, UINT h, UINT fps) {
         Reset();
-        CComPtr<IMFAttributes> attributes;
-        RETURN_ON_BAD_HR(MFCreateAttributes(&attributes, 2));
-        RETURN_ON_BAD_HR(attributes->SetUINT32(MF_SA_D3D11_USAGE, D3D11_USAGE_DEFAULT));
-        RETURN_ON_BAD_HR(attributes->SetUINT32(MF_SA_D3D11_BINDFLAGS,
-            D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE));
-        CComPtr<IMFVideoSampleAllocatorEx> pool;
-        RETURN_ON_BAD_HR(MFCreateVideoSampleAllocatorEx(IID_PPV_ARGS(&pool)));
-        RETURN_ON_BAD_HR(pool->SetDirectXManager(manager));
-        // Расширяемся только при очереди у кодировщика. Для 4K важно не выделять
-        // весь запас поверхностей сразу при нажатии кнопки записи.
-        RETURN_ON_BAD_HR(pool->InitializeSampleAllocatorEx(2, 8, attributes, type));
-        allocator = pool;
-        width = w;
-        height = h;
-        return S_OK;
+        capacity = FramePacing::SurfaceCount(w, h, fps);
+        device = owner;
+        desc.Width = w;
+        desc.Height = h;
+        desc.MipLevels = desc.ArraySize = desc.SampleDesc.Count = 1;
+        desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+        desc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+        return Acquire(w, h) ? S_OK : E_FAIL;
     }
 
     ID3D11Texture2D* Acquire(UINT w, UINT h) {
-        if (!allocator || w != width || h != height) return nullptr;
-        if (pending) return texture;
-        HRESULT hr = allocator->AllocateSample(&pending);
-        if (hr == MF_E_SAMPLEALLOCATOR_EMPTY) return nullptr;
-        if (SUCCEEDED(hr)) hr = GetSurface();
-        if (FAILED(hr)) {
-            LOG_WARN(L"Display pool unavailable 0x%08x, using private frame copies", hr);
-            Reset();
+        if (!device || w != desc.Width || h != desc.Height) return nullptr;
+        if (pending) return target;
+        for (unsigned i = 0; i < capacity; ++i) {
+            auto& slot = slots[i];
+            if (!slot) slot.Attach(new (std::nothrow) Slot());
+            if (slot && slot->busy.load(std::memory_order_acquire)) continue;
+            const HRESULT hr = slot ? Prepare(slot) : E_OUTOFMEMORY;
+            if (FAILED(hr)) {
+                LOG_WARN(L"Display pool unavailable 0x%08x, using private frame copies", hr);
+                Reset();
+            }
+            return target;
         }
-        return texture;
+        if (capacity > 8 && SUCCEEDED(Prepare(nullptr))) return target;
+        return nullptr;
     }
 
     IMFSample* Take() {
-        texture.Release();
+        target = nullptr;
         return pending.Detach();
     }
 };

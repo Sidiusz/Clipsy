@@ -596,7 +596,7 @@ public sealed partial class SettingsWindow : Window
         UpdateDirectNvencAvailability();
         SelectSegment(_draft.VideoResolution, ResBtn480p, ResBtn720p, ResBtn1080p, ResBtn1440p, ResBtnOriginal);
         // A framerate with no button (e.g. 24 via CLI) shows none selected and is kept by Collect().
-        foreach (var btn in new[] { FpsBtn15, FpsBtn30, FpsBtn60, FpsBtnNative })
+        foreach (var btn in FrameRateButtons)
             btn.IsChecked = string.Equals(btn.Tag as string, _draft.VideoFramerate.ToString(), StringComparison.Ordinal);
         UpdateBitrateBounds(_draft.VideoResolution);
         BitrateSlider.Value = System.Math.Clamp(_draft.VideoBitrateMbps, (int)BitrateSlider.Minimum, (int)BitrateSlider.Maximum);
@@ -701,7 +701,7 @@ public sealed partial class SettingsWindow : Window
         UpdateDirectNvencAvailability();
         _draft.UseDirectNvenc = DirectNvencSwitch.IsChecked == true;
         _draft.VideoResolution = SelectedSegmentTag(ResBtn480p, ResBtn720p, ResBtn1080p, ResBtn1440p, ResBtnOriginal);
-        foreach (var btn in new[] { FpsBtn15, FpsBtn30, FpsBtn60, FpsBtnNative })
+        foreach (var btn in FrameRateButtons)
             if (btn.IsChecked == true && int.TryParse(btn.Tag as string, out var vfps)) _draft.VideoFramerate = vfps;
         if (_bitrateTouched) _draft.VideoBitrateMbps = (int)BitrateSlider.Value;
 

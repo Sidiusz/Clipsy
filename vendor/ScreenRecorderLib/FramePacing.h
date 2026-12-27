@@ -2,6 +2,37 @@
 #include "FrameHistory.h"
 
 namespace FramePacing {
+    constexpr unsigned MaxVideoSurfaces = 24;
+
+    // Above 60 fps, more than eight samples can still belong to the writer.
+    // Grow on demand, keeping the old limit for large surfaces.
+    inline unsigned SurfaceCount(unsigned w, unsigned h, unsigned fps) {
+        if (fps <= 60 || !w || !h) return 8;
+        constexpr unsigned pixels = 192u * 1024u * 1024u / 4u;
+        return std::clamp(pixels / w / h, 8u, MaxVideoSurfaces);
+    }
+
+    struct VideoSpan {
+        long long start = 0, duration = 0;
+    };
+
+    // Keep the output on the requested frame grid. When capture misses a
+    // deadline, one longer sample covers the gap without more encoder work.
+    class VideoTimeline {
+        long long next = 0;
+    public:
+        long long Extend(long long end, unsigned fps, VideoSpan& span) {
+            constexpr long long second = 10000000;
+            const auto target = (end * fps + second / 2) / second;
+            if (target <= next) return 0;
+            const auto ticks = target - next;
+            span.start = next * second / fps;
+            span.duration = target * second / fps - span.start;
+            next = target;
+            return ticks;
+        }
+    };
+
     // Round the two boundaries, not the duration of every video frame.
     // This keeps adjacent PCM blocks contiguous even at fractional samples/frame.
     inline long long AudioSamples(long long start, long long duration, unsigned sampleRate) {
@@ -48,9 +79,13 @@ namespace FramePacing {
         return ticks > budget ? (ticks - budget) * interval : interval;
     }
 
-    inline long long TimeUntilNextFrame(long long now, long long lastFrame, long long duration) {
+    inline long long FrameDelay(long long now, long long lastFrame, long long duration) {
         if (duration <= 0) return 0;
         const long long nextFrame = (lastFrame / duration + 1) * duration;
-        return nextFrame > now ? nextFrame - now : 0;
+        return nextFrame - now;
+    }
+
+    inline long long TimeUntilNextFrame(long long now, long long lastFrame, long long duration) {
+        return (std::max)(0LL, FrameDelay(now, lastFrame, duration));
     }
 }

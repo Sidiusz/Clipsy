@@ -44,6 +44,7 @@ Thumbs.db
 !vendor/packages/ScreenRecorderLib.6.6.0-clipsy.2.nupkg
 !vendor/packages/ScreenRecorderLib.6.6.0-clipsy.24.nupkg
 !vendor/packages/ScreenRecorderLib.6.6.0-clipsy.32.nupkg
+!vendor/packages/ScreenRecorderLib.6.6.0-clipsy.41.nupkg
 *.snupkg
 .nuget/
 

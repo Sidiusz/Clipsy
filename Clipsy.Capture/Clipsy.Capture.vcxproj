@@ -46,6 +46,7 @@
     <ClCompile Include="ClipsyCapture.cpp" />
     <ClInclude Include="ClipsyCapture.h" />
     <ClInclude Include="BufferedVideo.h" />
+    <ClInclude Include="WindowFrames.h" />
     <ClInclude Include="FrameHistory.h" />
     <ClInclude Include="Pixels.h" />
     <ClInclude Include="TileMap.h" />

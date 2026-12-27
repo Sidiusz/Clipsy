@@ -119,3 +119,48 @@ public:
         if (peakBytes) LOG_INFO(L"Display process peak local memory %.1f MiB", peakBytes / 1048576.0);
     }
 };
+
+
+// Collect bounded, media-time-aligned counters. Defer disk I/O until capture ends.
+class WindowTiming final {
+    struct Bucket {
+        unsigned submitted = 0, fresh = 0, overflow = 0;
+        double acquireMs = 0, writeMs = 0, holdMs = 0;
+    };
+    static constexpr unsigned seconds = 60;
+    Bucket buckets[seconds]{};
+    INT64 lastChange = 0;
+    int firstHold = -1, firstAcquire = -1, firstWrite = -1, firstOverflow = -1;
+
+public:
+    void Record(INT64 start, INT64 duration, bool fresh, bool overflow, double acquire, double write) {
+        if (start < 0 || start >= INT64(seconds) * 10000000) return;
+        const auto ms = static_cast<int>(start / 10000);
+        auto& b = buckets[ms / 1000];
+        ++b.submitted;
+        if (fresh) { ++b.fresh; lastChange = start; }
+        if (overflow) {
+            ++b.overflow;
+            if (firstOverflow < 0) firstOverflow = ms;
+        }
+        const auto hold = (start + duration - lastChange) / 10000.0;
+        if (firstHold < 0 && hold >= 49.9) firstHold = static_cast<int>(lastChange / 10000);
+        if (firstAcquire < 0 && acquire >= 16.0) firstAcquire = ms;
+        if (firstWrite < 0 && write >= 16.0) firstWrite = ms;
+        b.holdMs = (std::max)(b.holdMs, hold);
+        b.writeMs = (std::max)(b.writeMs, write);
+        b.acquireMs = (std::max)(b.acquireMs, acquire);
+    }
+
+    void Report() const {
+        if (!buckets[0].submitted) return;
+        LOG_INFO(L"Window first 60 s, onset in media ms (-1 absent): hold50=%d overflow=%d acquire16=%d write16=%d",
+            firstHold, firstOverflow, firstAcquire, firstWrite);
+        for (unsigned i = 0; i < seconds; ++i) {
+            const auto& b = buckets[i];
+            if (!b.submitted) continue;
+            LOG_INFO(L"Window second %u: %u fresh/%u submitted, %u overflow, max hold %.1f ms, acquire overrun %.2f ms, write %.2f ms",
+                i, b.fresh, b.submitted, b.overflow, b.holdMs, b.acquireMs, b.writeMs);
+        }
+    }
+};

@@ -1,5 +1,6 @@
 #pragma once
 #include "nvEncodeAPI.h"
+#include "FramePacing.h"
 
 // NVENC owns each mapped D3D11 texture until its output event fires. Keep all
 // calls on the capture thread and let the hardware work ahead asynchronously.
@@ -11,6 +12,7 @@ class DirectNvenc final {
         NV_ENC_OUTPUT_PTR output = nullptr;
         NV_ENC_EVENT_PARAMS event{};
         HANDLE ready = nullptr;
+        FramePacing::VideoSpan span;
     };
     static constexpr unsigned maxSlots = 10;
     unsigned capacity = 6;
@@ -19,9 +21,9 @@ class DirectNvenc final {
     NV_ENCODE_API_FUNCTION_LIST api{};
     void* session = nullptr;
     CComPtr<ID3D11DeviceContext> context;
-    CComPtr<ID3D11Texture2D> repeatSource;
+    FramePacing::VideoTimeline timeline;
     UINT width = 0, height = 0, fps = 0;
-    INT64 submitted = 0, completed = 0, duplicates = 0, skipped = 0;
+    INT64 submitted = 0, completed = 0, heldTicks = 0, skipped = 0;
     INT64 rendered = 0, copied = 0;
     INT64 queueTotal = 0, queueSamples = 0, queuePeak = 0;
     bool initialized = false;
@@ -33,7 +35,6 @@ class DirectNvenc final {
         LOG_WARN(L"Direct NVENC status %d at line %d", int(status), line);
         return E_FAIL;
     }
-    INT64 Time(INT64 index) const { return index * 10000000 / fps; }
 
     HRESULT ReadSlot(IMFSinkWriter* writer, DWORD stream, DWORD timeout) {
         auto& slot = slots[completed % capacity];
@@ -45,7 +46,7 @@ class DirectNvenc final {
         }
         // Событие сбрасывается при чтении. Даже при ошибке драйвера нельзя
         // второй раз ожидать тот же кадр при завершении записи.
-        const auto index = completed++;
+        ++completed;
         NV_ENC_LOCK_BITSTREAM bits{};
         bits.version = NV_ENC_LOCK_BITSTREAM_VER;
         bits.outputBitstream = slot.output;
@@ -66,8 +67,8 @@ class DirectNvenc final {
         CComPtr<IMFSample> sample;
         RETURN_ON_BAD_HR(MFCreateSample(&sample));
         RETURN_ON_BAD_HR(sample->AddBuffer(buffer));
-        RETURN_ON_BAD_HR(sample->SetSampleTime(Time(index)));
-        RETURN_ON_BAD_HR(sample->SetSampleDuration(Time(index + 1) - Time(index)));
+        RETURN_ON_BAD_HR(sample->SetSampleTime(slot.span.start));
+        RETURN_ON_BAD_HR(sample->SetSampleDuration(slot.span.duration));
         if (bits.pictureType == NV_ENC_PIC_TYPE_IDR) {
             RETURN_ON_BAD_HR(sample->SetUINT32(MFSampleExtension_CleanPoint, TRUE));
         }
@@ -206,13 +207,11 @@ public:
             hevc ? L"H265" : L"H264", bitrate, w, h, fps, capacity);
         return S_OK;
     }
-    // В один слот пишет только поток записи. Пока кодировщик владеет им,
-    // возвращаемся к отдельной текстуре и штатному ожиданию в Write.
     ID3D11Texture2D* Target(UINT w, UINT h, IMFSinkWriter* writer, DWORD stream) {
-        if (w != width || h != height) return nullptr;
-        // A slot may have completed during the inter-frame wait. Reclaim it
-        // before allocating a private surface and copying the entire frame.
-        if (submitted - completed == capacity && FAILED(DrainReady(writer, stream))) return nullptr;
+        if (FAILED(receiveError) || w != width || h != height) return nullptr;
+        // A full ring requires the oldest completion anyway. Wait before
+        // rendering so the GPU can write directly into the released surface.
+        if (submitted - completed == capacity && FAILED(Receive(writer, stream))) return nullptr;
         auto& slot = slots[submitted % capacity];
         if (slot.mapped || submitted - completed >= capacity) return nullptr;
         return slot.texture;
@@ -222,53 +221,42 @@ public:
         D3D11_TEXTURE2D_DESC desc{};
         frame->GetDesc(&desc);
         if (desc.Width != width || desc.Height != height || desc.Format != DXGI_FORMAT_B8G8R8A8_UNORM) return E_INVALIDARG;
-        const INT64 target = (end * fps + 5000000) / 10000000;
-        if (target <= submitted) ++skipped;
-        if (target > submitted + 1) duplicates += target - submitted - 1;
-        ID3D11Texture2D* source = frame;
-        if (target > submitted + 1 && frame == slots[submitted % capacity].texture.p) {
-            // После Map буфер нельзя даже читать через D3D11. При догоняющих
-            // кадрах сохраняем чистое изображение до наложения значка и Map.
-            if (!repeatSource) {
-                CComPtr<ID3D11Device> device;
-                frame->GetDevice(&device);
-                RETURN_ON_BAD_HR(device->CreateTexture2D(&desc, nullptr, &repeatSource));
-            }
-            context->CopyResource(repeatSource, frame);
-            source = repeatSource;
+        FramePacing::VideoSpan span;
+        const auto ticks = timeline.Extend(end, fps, span);
+        if (!ticks) {
+            ++skipped;
+            return S_OK;
         }
-        bool first = true;
-        while (submitted < target) {
-            if (submitted - completed == capacity) {
-                RETURN_ON_BAD_HR(Receive(writer, stream));
-            }
-            auto& slot = slots[submitted % capacity];
-            if (first && slot.texture.p == frame) {
-                ++rendered;
-            } else {
-                context->CopyResource(slot.texture, source);
-                ++copied;
-            }
-            first = false;
-            if (badge) badge->Draw(slot.texture);
-            NV_ENC_MAP_INPUT_RESOURCE map{};
-            map.version = NV_ENC_MAP_INPUT_RESOURCE_VER;
-            map.registeredResource = slot.registered;
-            RETURN_ON_BAD_HR(Check(api.nvEncMapInputResource(session, &map), __LINE__));
-            slot.mapped = map.mappedResource;
-            NV_ENC_PIC_PARAMS pic{};
-            pic.version = NV_ENC_PIC_PARAMS_VER;
-            pic.inputWidth = width; pic.inputHeight = height;
-            pic.inputBuffer = slot.mapped;
-            pic.bufferFmt = map.mappedBufferFmt;
-            pic.pictureStruct = NV_ENC_PIC_STRUCT_FRAME;
-            pic.outputBitstream = slot.output;
-            pic.completionEvent = slot.ready;
-            pic.inputTimeStamp = Time(submitted);
-            pic.inputDuration = Time(submitted + 1) - Time(submitted);
-            RETURN_ON_BAD_HR(Check(api.nvEncEncodePicture(session, &pic), __LINE__));
-            ++submitted;
+        heldTicks += ticks - 1;
+        if (submitted - completed == capacity) {
+            RETURN_ON_BAD_HR(Receive(writer, stream));
         }
+        auto& slot = slots[submitted % capacity];
+        slot.span = span;
+        if (slot.texture.p == frame) {
+            ++rendered;
+        } else {
+            context->CopyResource(slot.texture, frame);
+            ++copied;
+        }
+        if (badge) badge->Draw(slot.texture);
+        NV_ENC_MAP_INPUT_RESOURCE map{};
+        map.version = NV_ENC_MAP_INPUT_RESOURCE_VER;
+        map.registeredResource = slot.registered;
+        RETURN_ON_BAD_HR(Check(api.nvEncMapInputResource(session, &map), __LINE__));
+        slot.mapped = map.mappedResource;
+        NV_ENC_PIC_PARAMS pic{};
+        pic.version = NV_ENC_PIC_PARAMS_VER;
+        pic.inputWidth = width; pic.inputHeight = height;
+        pic.inputBuffer = slot.mapped;
+        pic.bufferFmt = map.mappedBufferFmt;
+        pic.pictureStruct = NV_ENC_PIC_STRUCT_FRAME;
+        pic.outputBitstream = slot.output;
+        pic.completionEvent = slot.ready;
+        pic.inputTimeStamp = span.start;
+        pic.inputDuration = span.duration;
+        RETURN_ON_BAD_HR(Check(api.nvEncEncodePicture(session, &pic), __LINE__));
+        ++submitted;
         RETURN_ON_BAD_HR(DrainReady(writer, stream));
         const auto pending = submitted - completed;
         queueTotal += pending;
@@ -294,7 +282,7 @@ public:
         LOG_INFO(L"Display encoder NVENC: %lld direct, %lld copies", rendered, copied);
         LOG_INFO(L"Direct NVENC queue: avg %.2f pending, peak %lld, drain %lld",
             queueSamples ? double(queueTotal) / queueSamples : 0.0, queuePeak, pendingAtStop);
-        LOG_INFO(L"Direct NVENC: %lld encoded, %lld CFR repeats, %lld skipped", completed, duplicates, skipped);
+        LOG_INFO(L"Direct NVENC: %lld encoded, %lld held ticks, %lld skipped", completed, heldTicks, skipped);
         return S_OK;
     }
 };

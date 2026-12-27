@@ -2,9 +2,9 @@
   <PropertyGroup>
     <TargetFramework>net8.0</TargetFramework>
     <PackageId>ScreenRecorderLib</PackageId>
-    <Version>6.6.0-clipsy.32</Version>
+    <Version>6.6.0-clipsy.41</Version>
     <Authors>Sverre Skodje</Authors>
-    <Description>ScreenRecorderLib 6.6.0 with Clipsy.Capture for D3D11 display capture and frame pacing fixes.</Description>
+    <Description>ScreenRecorderLib 6.6.0 with Clipsy.Capture for D3D11 window and display capture and frame pacing fixes.</Description>
     <PackageLicenseFile>LICENSE</PackageLicenseFile>
     <PackageReadmeFile>README.md</PackageReadmeFile>
     <IncludeBuildOutput>false</IncludeBuildOutput>

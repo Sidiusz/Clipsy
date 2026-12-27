@@ -75,7 +75,7 @@ $output = if ($OutputDirectory) { [IO.Path]::GetFullPath($OutputDirectory) } els
 New-Item -ItemType Directory -Path $output -Force | Out-Null
 & dotnet pack (Join-Path $PSScriptRoot 'Package.csproj') -c Release -o $output "/p:NativeRecorderSourceDirectory=$SourceDirectory" --nologo
 if ($LASTEXITCODE -ne 0) { throw 'Recorder package creation failed.' }
-$package = Join-Path $output 'ScreenRecorderLib.6.6.0-clipsy.32.nupkg'
+$package = Join-Path $output 'ScreenRecorderLib.6.6.0-clipsy.41.nupkg'
 $sha = [Security.Cryptography.SHA256]::Create()
 try {
     $hash = [BitConverter]::ToString($sha.ComputeHash([IO.File]::ReadAllBytes($package))).Replace('-', '')

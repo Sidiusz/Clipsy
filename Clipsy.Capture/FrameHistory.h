@@ -10,11 +10,14 @@ inline int64_t HistoryTicks(int64_t period) {
     return period > 0 ? (std::min)(int64_t{MaxHistoryTicks}, MaxHistoryAge / period) : 0;
 }
 
-inline int HistoryDepth(unsigned fps, uint64_t pixels, uint64_t headroom) {
+inline int HistoryDepth(unsigned fps, uint64_t pixels, uint64_t headroom, bool window = false) {
     if (!pixels || pixels > 4096u * 1024u) return 4;
     // Keep a slot for the surface currently in use. Spend at most one
     // eighth of the remaining local budget on the pool above the minimum.
-    const auto wanted = 1 + (std::min)(unsigned(MaxHistoryTicks), (fps + 3u) / 4u);
+    // Window capture needs spare surfaces while GPU reads submitted to
+    // Media Foundation are in flight. These do not extend the playback queue.
+    const auto wanted = window && fps > 60 ? 32u :
+        1 + (std::min)(unsigned(MaxHistoryTicks), (fps + 3u) / 4u);
     const auto affordable = headroom / 8 / (pixels * 4);
     return static_cast<int>((std::max)(uint64_t{4}, (std::min)(uint64_t{wanted}, affordable)));
 }
@@ -73,6 +76,16 @@ public:
     int64_t cutoff(int64_t now) const {
         const auto age = (std::min)(period + extra, int64_t{ 833333 });
         return (std::max)(due - age, now - MaxHistoryAge);
+    }
+
+    // Allow one interval of source jitter. Keep the same tolerance as begin()
+    // so rounding a fractional period cannot delay a frame by another tick.
+    int64_t windowDeadline(int64_t now) const {
+        return (std::max)(due - period + period / 32, now - MaxHistoryAge);
+    }
+
+    int64_t windowTarget(int64_t now) const {
+        return (std::max)(due - 2 * period + period / 32, now - MaxHistoryAge);
     }
 };
 }

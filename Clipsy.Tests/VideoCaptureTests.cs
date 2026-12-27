@@ -485,7 +485,7 @@ public class VideoCaptureTests(ITestOutputHelper output)
     }
 
     // VerifyVideo.cpp проверяет декодирование в памяти, размер и порядок меток MP4.
-    private async Task VerifyVideo(MemoryStream video, string exe, string trace, int seconds, int fps, (int w, int h) size)
+    internal static async Task<string> DecodeVideo(Stream video, string exe, bool numbered = false, bool silence = false)
     {
         Assert.True(Path.IsPathFullyQualified(exe) && File.Exists(exe));
         var info = new ProcessStartInfo(exe)
@@ -493,9 +493,7 @@ public class VideoCaptureTests(ITestOutputHelper output)
             UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true,
             RedirectStandardOutput = true, RedirectStandardError = true
         };
-        bool numbered = Environment.GetEnvironmentVariable("CLIPSY_VIDEO_NUMBERED") == "1";
         if (numbered) info.ArgumentList.Add("--numbered");
-        bool silence = Environment.GetEnvironmentVariable("CLIPSY_VIDEO_SILENCE") == "1";
         if (silence) info.ArgumentList.Add("--silence");
         using var process = Process.Start(info)!;
         var lines = process.StandardOutput.ReadToEndAsync();
@@ -508,7 +506,14 @@ public class VideoCaptureTests(ITestOutputHelper output)
         catch (OperationCanceledException) { process.Kill(); throw; }
         string error = await errors;
         Assert.True(process.ExitCode == 0 && error.Length == 0, error);
-        string decoded = (await lines).Trim();
+        return (await lines).Trim();
+    }
+
+    private async Task VerifyVideo(MemoryStream video, string exe, string trace, int seconds, int fps, (int w, int h) size)
+    {
+        bool numbered = Environment.GetEnvironmentVariable("CLIPSY_VIDEO_NUMBERED") == "1";
+        bool silence = Environment.GetEnvironmentVariable("CLIPSY_VIDEO_SILENCE") == "1";
+        string decoded = await DecodeVideo(video, exe, numbered, silence);
         output.WriteLine(decoded);
         var match = Regex.Match(decoded, $@"Decoded (\d+) frames {size.w}x{size.h} span=(\d+)ms maxGap=(\d+)us");
         Assert.True(match.Success, decoded);
@@ -528,10 +533,10 @@ public class VideoCaptureTests(ITestOutputHelper output)
         {
             var ids = Regex.Match(decoded, @"Numbered invalid=0 reordered=0 duplicates=(\d+) skipped=(\d+) last=(\d+)");
             Assert.True(ids.Success, decoded);
-            var nv = Regex.Match(trace, @"Direct NVENC: (\d+) encoded, (\d+) CFR repeats, (\d+) skipped");
-            int repeats = nv.Success ? int.Parse(nv.Groups[2].Value) : 0;
+            var nv = Regex.Match(trace, @"Direct NVENC: (\d+) encoded, (\d+) held ticks, (\d+) skipped");
+            Assert.Equal(trace.Contains("Direct NVENC: "), nv.Success);
             int skipped = nv.Success ? int.Parse(nv.Groups[3].Value) : 0;
-            Assert.Equal(repeats, int.Parse(ids.Groups[1].Value));
+            Assert.Equal(0, int.Parse(ids.Groups[1].Value));
             Assert.InRange(int.Parse(ids.Groups[2].Value), 0, skipped);
             Assert.InRange(int.Parse(ids.Groups[3].Value), (int)(seconds * fps * .95) - 1, (seconds + 1) * fps);
             if (nv.Success) Assert.Equal(nv.Groups[1].Value, match.Groups[1].Value);

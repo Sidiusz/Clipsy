@@ -44,8 +44,51 @@ class DisplayCapture final {
     RECT lastCrop{};
     bool lastCursor = false;
 
+    static constexpr int softRealtime = (1 << 30) | 16;
+    using QueryClass = LONG (WINAPI*)(HANDLE, int*);
+    QueryClass queryClass = nullptr;
+    int gpuClass = -1;
+
+    void SetDevicePriority(bool highRateWindow) {
+        CComQIPtr<IDXGIDevice> dxgi(device);
+        if (!dxgi) return;
+        // A relative boost can still leave capture and MF conversion starved
+        // behind a game. Use the lowest yielding soft realtime level.
+        int requested = highRateWindow ? softRealtime : 7;
+        HRESULT result = dxgi->SetGPUThreadPriority(requested);
+        if (FAILED(result) && highRateWindow) {
+            LOG_WARN(L"Window GPU soft realtime unavailable 0x%08x, retrying relative +7", result);
+            queryClass = nullptr;
+            requested = 7;
+            result = dxgi->SetGPUThreadPriority(requested);
+        }
+        LOG_INFO(L"Display GPU thread priority %ls: 0x%08x",
+            requested == softRealtime ? L"soft realtime 16" : L"relative +7", result);
+    }
+
+    void CheckGpuClass() {
+        // A process class change can reset the scheduling of existing queues.
+        // Reapply only the recording device's priority before its pool fills.
+        if (!queryClass || ticks % 3 != 0) return;
+        int current;
+        if (queryClass(GetCurrentProcess(), &current) != 0 || current == gpuClass) return;
+        LOG_INFO(L"Window GPU class %d -> %d", gpuClass, current);
+        gpuClass = current;
+        SetDevicePriority(true);
+    }
+
     HRESULT Start(Display& d, bool fallback = false, bool whole = false) {
         d.buffered = false;
+        if (d.source->Type == RecordingSourceType::Window) {
+            if (IsIconic(d.source->SourceWindow)) return S_OK;
+            ClipsyOutput* output = nullptr;
+            RETURN_ON_BAD_HR(ClipsyOpenBufferedWindow(device, d.source->SourceWindow,
+                d.source->IsCursorCaptureEnabled.value_or(true), fps, &output));
+            d.native.reset(output);
+            d.buffered = true;
+            LOG_INFO(L"Window: Clipsy Capture (buffered WGC)");
+            return S_OK;
+        }
         if (!fallback && d.source->SourceApi == RecordingSourceApi::ClipsyCapture) {
             ClipsyOutput* output = nullptr;
             if (whole && fps && !d.source->IsBorderRequired.value_or(false)) {
@@ -125,6 +168,13 @@ public:
             outputSize = output;
     }
     ~DisplayCapture() {
+        for (auto& d : displays) {
+            ClipsyWindowStats stats{};
+            if (d.native && ClipsyGetWindowStats(d.native.get(), &stats)) {
+                LOG_INFO(L"Window WGC: %u received, %u evicted, peak %u, max step %.3f ms, worker %u, reader %u",
+                    stats.received, stats.evicted, stats.peak, stats.maxStep / 10000.0, stats.worker, stats.reader);
+            }
+        }
         if (rendered) { LOG_INFO(L"Display single pass: %u ticks", rendered); }
         if (retryLate || recovered) { LOG_INFO(L"Display late frames recovered: %u", recovered); }
         LOG_INFO(L"Display direct: %u ticks, %u with fresh input, longest repeat %u ticks", ticks, fresh, longest);
@@ -132,11 +182,16 @@ public:
 
     HRESULT Initialize(const std::vector<RECORDING_SOURCE*>& sources, RECT& canvas, RECT crop) {
         timing.Initialize(device);
-        CComQIPtr<IDXGIDevice> dxgi(device);
-        if (dxgi) {
-            const HRESULT priority = dxgi->SetGPUThreadPriority(7);
-            LOG_INFO(L"Display GPU thread priority +7: 0x%08x", priority);
+        const bool highRateWindow = !retryLate && fps > 60 && sources.size() == 1 && sources.front() &&
+            sources.front()->Type == RecordingSourceType::Window;
+        if (highRateWindow) {
+            auto gdi = GetModuleHandleW(L"gdi32.dll");
+            if (gdi) queryClass = reinterpret_cast<QueryClass>(GetProcAddress(gdi, "D3DKMTGetProcessSchedulingPriorityClass"));
+            if (queryClass && queryClass(GetCurrentProcess(), &gpuClass) == 0) {
+                LOG_INFO(L"Window GPU class %d", gpuClass);
+            }
         }
+        SetDevicePriority(highRateWindow);
         std::vector<std::pair<RECORDING_SOURCE*, RECT>> outputs;
         RETURN_ON_BAD_HR(GetOutputRectsForRecordingSources(sources, &outputs));
         if (outputs.size() != sources.size()) return E_FAIL;
@@ -148,12 +203,17 @@ public:
                 RETURN_ON_BAD_HR(Start(displays.back(), false, EqualRect(&crop, &output.second)));
             }
         }
-        LOG_INFO(L"Display direct: sampling displays on the encoder device");
+        LOG_INFO(L"Direct capture: sampling on the encoder device");
         return S_OK;
     }
 
     void NoteFrameReady() {
         // A read can be cancelled before processing or serve only a paused preview.
+        // Submit reads of the WGC surface before handing the result to the
+        // asynchronous sink. A Flush here does not wait for GPU completion.
+        if (!retryLate && fps > 60 && displays.size() == 1 &&
+            displays.front().source->Type == RecordingSourceType::Window)
+            context->Flush();
         ++ticks;
         if (acquiredNewFrame) { ++fresh; repeats = 0; }
         else { ++repeats; longest = max(longest, repeats); }
@@ -201,6 +261,7 @@ public:
             }
             refreshWgc = false;
         }
+        CheckGpuClass();
         timing.Begin();
         const RECT crop = options.GetSourceRectangle().value_or(canvas);
         bool changed = false;
@@ -208,7 +269,9 @@ public:
         // такт может перейти с DXGI на WGC только один раз.
         for (size_t i = 0; i <= displays.size(); ++i) {
             bool retry = false;
-            RETURN_ON_BAD_HR(ReadOnce(i ? 0 : delayMs, crop, result, frame, encoder, changed, retry));
+            const auto status = ReadOnce(i ? 0 : delayMs, crop, result, frame, encoder, changed, retry);
+            if (status == E_ABORT) return status;
+            RETURN_ON_BAD_HR(status);
             if (retry) continue;
             acquiredNewFrame = changed;
             return S_OK;
@@ -223,6 +286,19 @@ private:
         result.Release();
         std::optional<PTR_INFO> cursor;
         for (auto& d : displays) {
+            const bool window = d.source->Type == RecordingSourceType::Window;
+            if (window) {
+                if (!IsWindow(d.source->SourceWindow)) return E_ABORT;
+                crop = d.bounds;
+                if (IsIconic(d.source->SourceWindow)) {
+                    // Release queued frames. A restored window must start with its current contents.
+                    d.last.Release();
+                    d.native.reset();
+                    d.sample = {};
+                    d.buffered = false;
+                    continue;
+                }
+            }
             RECT visible{};
             if (!IntersectRect(&visible, &crop, &d.bounds)) {
                 d.last.Release();
@@ -239,20 +315,31 @@ private:
             }
             if (!d.capture && !d.native) {
                 RETURN_ON_BAD_HR(Start(d, false, whole));
+                if (window && !d.native) continue;
             }
             if (d.native) {
                 const bool includeCursor = d.source->IsCursorCaptureEnabled.value_or(true);
                 auto hr = ClipsyReadOutput(d.native.get(), includeCursor, &d.sample);
-                // One bounded wait for a late present. Never add waits across
-                // multiple monitors or while catching up after a stall.
-                if (SUCCEEDED(hr) && !d.sample.changed && whole && ticks) {
+                // A window is a single source. For displays keep the wait
+                // inside the current tick, even with several outputs.
+                if (SUCCEEDED(hr) && d.sample.texture && !d.sample.changed && whole && ticks && !(window && fps > 60)) {
                     const auto waitMs = FramePacing::LateFrameWait(delayMs, repeats) * (d.buffered ? 3 : 1);
                     if (waitMs) {
                         hr = ClipsyWaitOutput(d.native.get(), includeCursor, waitMs, &d.sample);
                         if (SUCCEEDED(hr) && d.sample.changed) ++recovered;
                     }
                 }
-                if (SUCCEEDED(hr) && (!d.sample.visible || d.sample.bytes || !includeCursor)) {
+                // Never substitute a monitor for an HWND, even on capture failure.
+                if (window) {
+                    if (hr == E_ABORT) return hr;
+                    RETURN_ON_BAD_HR(hr);
+                    if (d.sample.texture) {
+                        D3D11_TEXTURE2D_DESC desc{};
+                        d.sample.texture->GetDesc(&desc);
+                        crop = d.bounds = RECT{ 0, 0, LONG(desc.Width), LONG(desc.Height) };
+                    }
+                }
+                if (SUCCEEDED(hr) && (window || !d.sample.visible || d.sample.bytes || !includeCursor)) {
                     d.last = d.sample.texture;
                     if (d.sample.changed) {
                         changed = true;

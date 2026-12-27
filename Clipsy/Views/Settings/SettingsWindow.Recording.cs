@@ -22,10 +22,12 @@ public sealed partial class SettingsWindow
         MarkChanged();
     }
 
+    private ToggleButton[] FrameRateButtons => [FpsBtn15, FpsBtn30, FpsBtn60, FpsBtn120, FpsBtnNative];
+
     private void OnFpsSegmentClick(object sender, RoutedEventArgs e)
     {
         if (sender is not ToggleButton clicked) return;
-        foreach (var btn in new[] { FpsBtn15, FpsBtn30, FpsBtn60, FpsBtnNative })
+        foreach (var btn in FrameRateButtons)
             btn.IsChecked = btn == clicked;
         MarkChanged();
     }

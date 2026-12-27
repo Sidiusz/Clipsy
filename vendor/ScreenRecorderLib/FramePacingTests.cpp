@@ -40,6 +40,11 @@ static bool BoundsRecovery() {
     constexpr auto pixels = 2560u * 1440u;
     constexpr uint64_t memory = 4ull << 30;
     if (clipsy::HistoryDepth(60, pixels, memory) != 16 ||
+        clipsy::HistoryDepth(60, pixels, memory, true) != 16 ||
+        clipsy::HistoryDepth(120, pixels, memory, true) != 32 ||
+        clipsy::HistoryDepth(120, pixels, 8ull * 4 * pixels * 19 - 1, true) != 18 ||
+        clipsy::HistoryDepth(120, pixels, 0, true) != 4 ||
+        clipsy::HistoryDepth(120, 3840u * 2160u, memory, true) != 4 ||
         clipsy::HistoryDepth(30, pixels, memory) != 9 ||
         clipsy::HistoryDepth(240, pixels, memory) != 16 ||
         clipsy::HistoryDepth(60, 3840u * 2160u, memory) != 4 ||
@@ -140,6 +145,56 @@ static bool KeepsAudioDuration() {
         FramePacing::AudioSamples(0, 0, 48000) == 0;
 }
 
+static bool HoldsMissedTicksWithoutResubmitting() {
+    for (unsigned fps : { 30u, 60u, 120u, 144u, 240u }) {
+        FramePacing::VideoTimeline timeline;
+        FramePacing::VideoSpan span;
+        long long end = 0;
+        long long previous = 0;
+        // Include a nearly one-second stall, then a regular frame immediately.
+        for (long long frame : { 1, 2, 3, 114, 115, 130, 131, 132, 10000000 }) {
+            const auto boundary = frame * 10000000 / fps;
+            if (timeline.Extend(boundary, fps, span) != frame - previous) return false;
+            if (span.start != end || span.duration <= 0 || span.start + span.duration != boundary) return false;
+            if (timeline.Extend(boundary + 1, fps, span) != 0) return false;
+            if (timeline.Extend(end, fps, span) != 0) return false;
+            end = boundary;
+            previous = frame;
+        }
+    }
+    return true;
+}
+
+static bool SamplesWindowOnClock() {
+    constexpr long long second = 10000000;
+    constexpr long long period = second / 120;
+    const long long start = second;
+    for (int fps : {60, 90, 100, 120, 144, 180}) {
+        clipsy::FrameHistory history(120, 16);
+        int next = 0, previous = -1, changes = 0, repeats = 0;
+        auto stamp = [&](int index) { return start + index * second / fps; };
+        for (int i = 0; i <= 1200; ++i) {
+            const auto now = start + i * second / 120;
+            history.begin(now);
+            auto limit = history.windowDeadline(now);
+            auto target = history.windowTarget(now);
+            if (limit > now || target > limit || limit - target != period) return false;
+            int selected = previous;
+            if (stamp(next) <= limit) {
+                selected = next++;
+                while (stamp(selected) <= target && stamp(next) <= limit) selected = next++;
+            }
+            if (selected >= 0 && stamp(selected) > limit) return false;
+            if (selected != previous) { ++changes; repeats = 0; }
+            else if (previous >= 0 && ++repeats > 1) return false;
+            previous = selected;
+        }
+        const int expected = (std::min)(fps, 120) * 10;
+        if (changes < expected - 1 || changes > expected + 1) return false;
+    }
+    return true;
+}
+
 int main() {
     const int frameRates[] = { 30, 60, 120, 240 };
     for (int fps : frameRates) {
@@ -183,6 +238,10 @@ int main() {
     if (!RespectsDisplayRefresh()) return 16;
     if (!RejectsTimerJitter()) return 17;
     if (!BoundsRecovery()) return 18;
+    if (!HoldsMissedTicksWithoutResubmitting()) return 19;
+    if (!SamplesWindowOnClock()) return 20;
+    if (FramePacing::SurfaceCount(1920, 1080, 120) != 24 || FramePacing::SurfaceCount(1920, 1080, 60) != 8 ||
+        FramePacing::SurfaceCount(2560, 1440, 120) != 13 || FramePacing::SurfaceCount(3840, 2160, 120) != 8) return 21;
     std::puts("Frame pacing tests passed");
     return 0;
 }

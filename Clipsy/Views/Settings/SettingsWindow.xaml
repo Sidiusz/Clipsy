@@ -762,6 +762,9 @@
                                                 <ToggleButton x:Name="FpsBtn60" Content="60"
                                                               Style="{StaticResource ClipsySegmentBtn}"
                                                               Tag="60" Click="OnFpsSegmentClick" />
+                                                <ToggleButton x:Name="FpsBtn120" Content="120"
+                                                              Style="{StaticResource ClipsySegmentBtn}"
+                                                              Tag="120" Click="OnFpsSegmentClick" />
                                                 <ToggleButton x:Name="FpsBtnNative" Content="Native"
                                                               Style="{StaticResource ClipsySegmentBtn}"
                                                               Tag="0" Click="OnFpsSegmentClick" />

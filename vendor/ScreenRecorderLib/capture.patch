@@ -180,7 +180,7 @@ index 5b9dd40..48d8593 100644
 \ No newline at end of file
 +};
 diff --git a/ScreenRecorderLibNative/OutputManager.cpp b/ScreenRecorderLibNative/OutputManager.cpp
-index 408cb90..ad1352d 100644
+index 408cb90..df7ba7f 100644
 --- a/ScreenRecorderLibNative/OutputManager.cpp
 +++ b/ScreenRecorderLibNative/OutputManager.cpp
 @@ -1,4 +1,6 @@
@@ -287,7 +287,18 @@ index 408cb90..ad1352d 100644
  				model.Audio.insert(model.Audio.end(), byteCount, 0);
  				paddedAudio = true;
  			}
-@@ -464,6 +507,13 @@ HRESULT OutputManager::InitializeVideoSinkWriter(
+@@ -377,7 +420,9 @@ HRESULT OutputManager::ConfigureInputMediaTypes(
+ 	RETURN_ON_BAD_HR(pVideoMediaType->SetUINT32(MF_MT_YUV_MATRIX, MFVideoTransferMatrix_BT709));
+ 	RETURN_ON_BAD_HR(pVideoMediaType->SetUINT32(MF_MT_TRANSFER_FUNCTION, MFVideoTransFunc_709));
+ 	RETURN_ON_BAD_HR(MFSetAttributeSize(pVideoMediaType, MF_MT_FRAME_SIZE, sourceWidth, sourceHeight));
+-	if (!GetEncoderOptions()->GetIsFixedFramerate() && !GetEncoderOptions()->GetIsFragmentedMp4Enabled()) {
++	// The capture clock already paces these samples. Without the matching input rate,
++	// the sink inserts a frame rate converter and encodes duplicates after stalls.
++	if (!GetEncoderOptions()->GetIsFragmentedMp4Enabled()) {
+ 		RETURN_ON_BAD_HR(MFSetAttributeRatio(pVideoMediaType, MF_MT_FRAME_RATE, GetEncoderOptions()->GetVideoFps(), 1));
+ 	}
+ 	RETURN_ON_BAD_HR(MFSetAttributeRatio(pVideoMediaType, MF_MT_PIXEL_ASPECT_RATIO, 1, 1));
+@@ -464,6 +509,13 @@ HRESULT OutputManager::InitializeVideoSinkWriter(
  		}
  	}
  
@@ -301,7 +312,7 @@ index 408cb90..ad1352d 100644
  	//Creates a streaming writer
  	CComPtr<IMFMediaSink> pMp4StreamSink = nullptr;
  	if (GetEncoderOptions()->GetIsFragmentedMp4Enabled()) {
-@@ -502,7 +552,14 @@ HRESULT OutputManager::InitializeVideoSinkWriter(
+@@ -502,7 +554,14 @@ HRESULT OutputManager::InitializeVideoSinkWriter(
  	LOG_TRACE("Output video format:")
  		LogMediaType(pVideoMediaTypeOut);
  
@@ -317,19 +328,19 @@ index 408cb90..ad1352d 100644
  	if ((FAILED(hr) && !m_UseManualNV12Converter)) {
  		m_UseManualNV12Converter = true;
  		m_MediaTransform.Release();
-@@ -516,6 +573,11 @@ HRESULT OutputManager::InitializeVideoSinkWriter(
+@@ -516,6 +575,11 @@ HRESULT OutputManager::InitializeVideoSinkWriter(
  
  	// Tell the sink writer to start accepting data.
  	RETURN_ON_BAD_HR(pSinkWriter->BeginWriting());
 +	if (!m_nvenc) LogVideoEncoder(pSinkWriter, videoStreamIndex, GetEncoderOptions()->GetIsHardwareEncodingEnabled());
 +	if (!m_nvenc && !m_UseManualNV12Converter && GetEncoderOptions()->GetIsHardwareEncodingEnabled()) {
-+		const HRESULT pool = m_surfaces.Open(m_DeviceManager, pVideoMediaTypeIn, sourceWidth, sourceHeight);
++		const HRESULT pool = m_surfaces.Open(m_Device, sourceWidth, sourceHeight, GetEncoderOptions()->GetVideoFps());
 +		LOG_INFO(L"Display pool MF: 0x%08x", pool);
 +	}
  
  	// Return the pointer to the caller.
  	*ppWriter = pSinkWriter;
-@@ -525,18 +587,48 @@ HRESULT OutputManager::InitializeVideoSinkWriter(
+@@ -525,18 +589,48 @@ HRESULT OutputManager::InitializeVideoSinkWriter(
  	return S_OK;
  }
  
@@ -384,7 +395,7 @@ index 408cb90..ad1352d 100644
  	if (SUCCEEDED(hr))
  	{
  		hr = pMediaBuffer->QueryInterface(__uuidof(IMF2DBuffer), reinterpret_cast<void **>(&p2DBuffer));
-@@ -550,7 +642,7 @@ HRESULT OutputManager::WriteFrameToVideo(_In_ INT64 frameStartPos, _In_ INT64 fr
+@@ -550,7 +644,7 @@ HRESULT OutputManager::WriteFrameToVideo(_In_ INT64 frameStartPos, _In_ INT64 fr
  	{
  		hr = pMediaBuffer->SetCurrentLength(length);
  	}
@@ -393,7 +404,7 @@ index 408cb90..ad1352d 100644
  	if (SUCCEEDED(hr))
  	{
  		hr = MFCreateSample(&pSample);
-@@ -674,7 +766,7 @@ HRESULT OutputManager::WriteAudioSamplesToVideo(_In_ INT64 frameStartPos, _In_ I
+@@ -674,7 +768,7 @@ HRESULT OutputManager::WriteAudioSamplesToVideo(_In_ INT64 frameStartPos, _In_ I
  		hr = pBuffer->Unlock();
  	}
  
@@ -402,7 +413,7 @@ index 408cb90..ad1352d 100644
  	if (SUCCEEDED(hr))
  	{
  		hr = MFCreateSample(&pSample);
-@@ -701,4 +793,4 @@ HRESULT OutputManager::WriteAudioSamplesToVideo(_In_ INT64 frameStartPos, _In_ I
+@@ -701,4 +795,4 @@ HRESULT OutputManager::WriteAudioSamplesToVideo(_In_ INT64 frameStartPos, _In_ I
  	SafeRelease(&pSample);
  	SafeRelease(&pBuffer);
  	return hr;
@@ -410,7 +421,7 @@ index 408cb90..ad1352d 100644
 \ No newline at end of file
 +}
 diff --git a/ScreenRecorderLibNative/OutputManager.h b/ScreenRecorderLibNative/OutputManager.h
-index 854f771..f3fa4dc 100644
+index 854f771..0a53070 100644
 --- a/ScreenRecorderLibNative/OutputManager.h
 +++ b/ScreenRecorderLibNative/OutputManager.h
 @@ -1,5 +1,6 @@
@@ -440,17 +451,18 @@ index 854f771..f3fa4dc 100644
  };
  
  class OutputManager
-@@ -37,6 +41,9 @@ public:
+@@ -37,6 +41,10 @@ public:
  	HRESULT BeginRecording(_In_ IStream *pStream, _In_ SIZE videoOutputFrameSize);
  	HRESULT FinalizeRecording();
  	HRESULT RenderFrame(_In_ FrameWriteModel &model);
 +	HRESULT CopyVideoFrame(FrameWriteModel& model);
 +	ID3D11Texture2D* VideoTarget(UINT width, UINT height);
++	bool UsedTransient() const { return m_surfaces.UsedTransient(); }
 +	bool UsesDirectNvenc() const { return m_nvenc != nullptr; }
  	HRESULT WriteFrameToImage(_In_ ID3D11Texture2D *pAcquiredDesktopImage, _In_ std::wstring filePath);
  	HRESULT WriteFrameToImage(_In_ ID3D11Texture2D *pAcquiredDesktopImage, _In_ IStream *pStream);
  	inline nlohmann::fifo_map<std::wstring, int> GetFrameDelays() { return m_FrameDelays; }
-@@ -49,6 +56,9 @@ public:
+@@ -49,6 +57,9 @@ public:
  	bool isMediaClockRunning();
  	bool isMediaClockPaused();
  private:
@@ -461,18 +473,19 @@ index 854f771..f3fa4dc 100644
  	ID3D11Device *m_Device = nullptr;
  
 diff --git a/ScreenRecorderLibNative/RecordingManager.cpp b/ScreenRecorderLibNative/RecordingManager.cpp
-index 104dedd..42d6355 100644
+index 104dedd..fbce1e9 100644
 --- a/ScreenRecorderLibNative/RecordingManager.cpp
 +++ b/ScreenRecorderLibNative/RecordingManager.cpp
-@@ -13,6 +13,7 @@
+@@ -13,6 +13,8 @@
  #include "Cleanup.h"
  #include "Screengrab.h"
  #include "DynamicWait.h"
 +#include "FramePacing.h"
++#include "FrameTiming.h"
  #include "HighresTimer.h"
  
  #pragma comment(lib, "dxguid.lib")
-@@ -190,32 +191,61 @@ HRESULT RecordingManager::TakeSnapshot(_In_ IStream *stream)
+@@ -190,32 +192,61 @@ HRESULT RecordingManager::TakeSnapshot(_In_ IStream *stream)
  }
  
  HRESULT RecordingManager::TakeSnapshot(_In_opt_ std::wstring path, _In_opt_ IStream *stream, _In_opt_ ID3D11Texture2D *pTexture) {
@@ -540,7 +553,7 @@ index 104dedd..42d6355 100644
  
  	if (!path.empty()) {
  		std::wstring directory = std::filesystem::path(path).parent_path().wstring();
-@@ -231,14 +261,15 @@ HRESULT RecordingManager::TakeSnapshot(_In_opt_ std::wstring path, _In_opt_ IStr
+@@ -231,14 +262,15 @@ HRESULT RecordingManager::TakeSnapshot(_In_opt_ std::wstring path, _In_opt_ IStr
  				return E_FAIL;
  			}
  		}
@@ -559,7 +572,7 @@ index 104dedd..42d6355 100644
  		LOG_TRACE(L"Wrote snapshot to stream");
  		if (RecordingSnapshotCreatedCallback != nullptr) {
  			RecordingSnapshotCreatedCallback(L"");
-@@ -290,8 +321,8 @@ HRESULT RecordingManager::BeginRecording(_In_opt_ std::wstring path, _In_opt_ IS
+@@ -290,8 +322,8 @@ HRESULT RecordingManager::BeginRecording(_In_opt_ std::wstring path, _In_opt_ IS
  			RecordingFailedCallback(error, L"");
  		return S_FALSE;
  	}
@@ -569,7 +582,7 @@ index 104dedd..42d6355 100644
  	m_TaskWrapperImpl->m_RecordTask = concurrency::create_task([this, stream]() {
  		LOG_INFO(L"Starting recording task");
  		REC_RESULT result{};
-@@ -321,8 +352,11 @@ HRESULT RecordingManager::BeginRecording(_In_opt_ std::wstring path, _In_opt_ IS
+@@ -321,8 +353,11 @@ HRESULT RecordingManager::BeginRecording(_In_opt_ std::wstring path, _In_opt_ IS
  				{
  					m_CaptureManager.reset(nullptr);
  					m_MouseManager.reset(nullptr);
@@ -583,7 +596,7 @@ index 104dedd..42d6355 100644
  					REC_RESULT result{ };
  					try {
  						result = t.get();
-@@ -350,11 +384,13 @@ void RecordingManager::EndRecording() {
+@@ -350,11 +385,13 @@ void RecordingManager::EndRecording() {
  	}
  }
  void RecordingManager::PauseRecording() {
@@ -598,7 +611,7 @@ index 104dedd..42d6355 100644
  		if (RecordingStatusChangedCallback != nullptr) {
  			RecordingStatusChangedCallback(STATUS_PAUSED);
  			LOG_DEBUG("Changed Recording Status to Paused");
-@@ -362,14 +398,14 @@ void RecordingManager::PauseRecording() {
+@@ -362,14 +399,14 @@ void RecordingManager::PauseRecording() {
  	}
  }
  void RecordingManager::ResumeRecording() {
@@ -616,7 +629,7 @@ index 104dedd..42d6355 100644
  		if (RecordingStatusChangedCallback != nullptr) {
  			RecordingStatusChangedCallback(STATUS_RECORDING);
  			LOG_DEBUG("Changed Recording Status to Recording");
-@@ -453,6 +489,11 @@ void RecordingManager::SetRecordingCompleteStatus(_In_ REC_RESULT result, nlohma
+@@ -453,6 +490,11 @@ void RecordingManager::SetRecordingCompleteStatus(_In_ REC_RESULT result, nlohma
  
  REC_RESULT RecordingManager::StartRecorderLoop(_In_ const std::vector<RECORDING_SOURCE *> &sources, _In_ const std::vector<RECORDING_OVERLAY *> &overlays, _In_opt_ IStream *pStream)
  {
@@ -628,7 +641,7 @@ index 104dedd..42d6355 100644
  	std::optional<PTR_INFO> pPtrInfo = std::nullopt;
  	HRESULT hr = S_OK;
  	auto recorderMode = GetOutputOptions()->GetRecorderMode();
-@@ -495,6 +536,13 @@ REC_RESULT RecordingManager::StartRecorderLoop(_In_ const std::vector<RECORDING_
+@@ -495,6 +537,13 @@ REC_RESULT RecordingManager::StartRecorderLoop(_In_ const std::vector<RECORDING_
  	else {
  		RETURN_RESULT_ON_BAD_HR(hr = m_OutputManager->BeginRecording(m_OutputFullPath, videoOutputFrameSize), L"Failed to initialize video sink writer");
  	}
@@ -642,18 +655,19 @@ index 104dedd..42d6355 100644
  	pAudioManager->ClearRecordedBytes();
  
  	std::chrono::steady_clock::time_point previousSnapshotTaken = (std::chrono::steady_clock::time_point::min)();
-@@ -529,6 +577,10 @@ REC_RESULT RecordingManager::StartRecorderLoop(_In_ const std::vector<RECORDING_
+@@ -529,6 +578,11 @@ REC_RESULT RecordingManager::StartRecorderLoop(_In_ const std::vector<RECORDING_
  		m_OutputManager->GetMediaTimeStamp(&timestamp);
  		INT64 durationSinceLastFrame100Nanos = timestamp - lastFrameStartPos100Nanos;
  		INT64 nanosRemaining = max(0, videoFrameDuration100Nanos - durationSinceLastFrame100Nanos);
 +		if (recorderMode == RecorderModeInternal::Video && GetEncoderOptions()->GetIsFixedFramerate()) {
 +			// Keep capture work inside the frame budget instead of adding it to every interval.
-+			nanosRemaining = FramePacing::TimeUntilNextFrame(timestamp, lastFrameStartPos100Nanos, videoFrameDuration100Nanos);
++			nanosRemaining = FramePacing::FrameDelay(timestamp, lastFrameStartPos100Nanos, videoFrameDuration100Nanos);
++			if (!m_CaptureManager->IsDirectDisplay()) nanosRemaining = max(0LL, nanosRemaining);
 +		}
  		return HundredNanosToMillisDouble(nanosRemaining);
  		});
  
-@@ -539,20 +591,27 @@ REC_RESULT RecordingManager::StartRecorderLoop(_In_ const std::vector<RECORDING_
+@@ -539,20 +593,32 @@ REC_RESULT RecordingManager::StartRecorderLoop(_In_ const std::vector<RECORDING_
  			(std::chrono::steady_clock::now() - previousSnapshotTaken) > GetSnapshotOptions()->GetSnapshotsInterval();
  	});
  
@@ -664,6 +678,11 @@ index 104dedd..42d6355 100644
 -			pTextureToRender.Release();
 -			pTextureToRender.Attach(processedTexture);
 -			(*pTextureToRender).AddRef();
++	const bool profileWindow = m_CaptureManager->IsDirectDisplay() && GetEncoderOptions()->GetVideoFps() > 60 &&
++		m_RecordingSources.size() == 1 && m_RecordingSources.front()->Type == RecordingSourceType::Window;
++	WindowTiming windowTiming;
++	bool freshWindow = false;
++	double acquireOverrun = 0;
 +	double transformMs = 0, sinkMs = 0, maxSinkMs = 0, maxAcquireOverrun = 0;
 +	auto elapsedMs = [](steady_clock::time_point from) { return chrono::duration<double, milli>(steady_clock::now() - from).count(); };
 +	auto PrepareAndRenderFrame([&](CComPtr<ID3D11Texture2D> pTextureToRender, INT64 duration100Nanos,
@@ -693,7 +712,7 @@ index 104dedd..42d6355 100644
  				previousSnapshotTaken = steady_clock::now();
  			}
  		}
-@@ -566,21 +625,41 @@ REC_RESULT RecordingManager::StartRecorderLoop(_In_ const std::vector<RECORDING_
+@@ -566,21 +632,43 @@ REC_RESULT RecordingManager::StartRecorderLoop(_In_ const std::vector<RECORDING_
  		}
  
  		FrameWriteModel model{};
@@ -709,6 +728,8 @@ index 104dedd..42d6355 100644
 +		}
  		RETURN_ON_BAD_HR(renderHr = m_EncoderResult = m_OutputManager->RenderFrame(model));
 +		const double sinkTime = elapsedMs(sinkStart);
++		if (profileWindow) windowTiming.Record(model.StartPos, model.Duration, freshWindow,
++			m_OutputManager->UsedTransient(), acquireOverrun, sinkTime);
 +		sinkMs += sinkTime;
 +		maxSinkMs = max(maxSinkMs, sinkTime);
  		frameNr++;
@@ -737,7 +758,7 @@ index 104dedd..42d6355 100644
  		//Stop existing capture
  		hr = m_CaptureManager->StopCapture();
  
-@@ -590,13 +669,17 @@ REC_RESULT RecordingManager::StartRecorderLoop(_In_ const std::vector<RECORDING_
+@@ -590,13 +678,17 @@ REC_RESULT RecordingManager::StartRecorderLoop(_In_ const std::vector<RECORDING_
  
  		//Recreate D3D resources if needed
  		if (SUCCEEDED(hr) && result.IsDeviceError) {
@@ -756,7 +777,7 @@ index 104dedd..42d6355 100644
  				hr = m_TextureManager->Initialize(m_DxResources.Context, m_DxResources.Device);
  			}
  			if (SUCCEEDED(hr)) {
-@@ -689,42 +772,76 @@ REC_RESULT RecordingManager::StartRecorderLoop(_In_ const std::vector<RECORDING_
+@@ -689,42 +781,83 @@ REC_RESULT RecordingManager::StartRecorderLoop(_In_ const std::vector<RECORDING_
  			}
  		}
  		if (m_IsPaused) {
@@ -799,7 +820,8 @@ index 104dedd..42d6355 100644
 +			!GetSnapshotOptions()->IsSnapshotWithVideoEnabled() ? m_OutputManager.get() : nullptr;
 +		hr = m_CaptureManager->AcquireNextFrame(delay, m_MaxFrameLengthMillis, &capturedFrame, encoder);
 +		if (frameNr) {
-+			const double overrun = elapsedMs(acquireStart) - delay;
++			const double overrun = elapsedMs(acquireStart) - max(0.0, delay);
++			acquireOverrun = overrun;
 +			maxAcquireOverrun = max(maxAcquireOverrun, overrun);
 +		}
  
@@ -820,6 +842,12 @@ index 104dedd..42d6355 100644
 +				pPtrInfo = capturedFrame.PtrInfo;
  			}
  		}
++		else if (hr == E_ABORT && m_CaptureManager->IsDirectDisplay() && frameNr &&
++			m_RecordingSources.size() == 1 && m_RecordingSources.front()->Type == RecordingSourceType::Window) {
++			// The window closed before the application's next existence check. Finalize the recorded frames.
++			hr = S_OK;
++			break;
++		}
  		else if (hr != DXGI_ERROR_WAIT_TIMEOUT) {
 +			if (m_CaptureManager->IsDirectDisplay() && m_RestartCaptureCount < 2) {
 +				// После потери устройства создавать WGC на том же устройстве бесполезно.
@@ -846,7 +874,7 @@ index 104dedd..42d6355 100644
  
  
  
-@@ -733,93 +850,87 @@ REC_RESULT RecordingManager::StartRecorderLoop(_In_ const std::vector<RECORDING_
+@@ -733,93 +866,89 @@ REC_RESULT RecordingManager::StartRecorderLoop(_In_ const std::vector<RECORDING_
  			hr = S_OK;
  			break;
  		}
@@ -857,6 +885,7 @@ index 104dedd..42d6355 100644
 -			}
 -		}
 -		RETURN_RESULT_ON_BAD_HR(hr = PrepareAndRenderFrame(capturedFrame.Frame, durationSinceLastFrame100Nanos), L"Failed to render frame");
++		freshWindow = capturedFrame.FrameUpdateCount > 0;
 +		if (!frameNr) m_canSnapshot = true;
 +		RETURN_RESULT_ON_BAD_HR(hr = PrepareAndRenderFrame(capturedFrame.Frame, durationSinceLastFrame100Nanos, preview, gate), L"Failed to render frame");
  		if (recorderMode == RecorderModeInternal::Screenshot) {
@@ -864,6 +893,7 @@ index 104dedd..42d6355 100644
  		}
  	}
  
++	if (profileWindow) windowTiming.Report();
 +	if (frameNr && m_CaptureManager->IsDirectDisplay()) {
 +		LOG_INFO(L"Display ms: transform avg %.2f, submission avg %.2f max %.2f, capture max overrun %.2f", transformMs / frameNr, sinkMs / frameNr, maxSinkMs, maxAcquireOverrun);
 +	}
@@ -1003,7 +1033,7 @@ index 104dedd..42d6355 100644
  		adjustedOutputFrameSize = SIZE{ MakeEven(RectWidth(adjustedSourceRect)), MakeEven(RectHeight(adjustedSourceRect)) };
  	}
  	if (pAdjustedSourceRect) {
-@@ -853,14 +964,28 @@ HRESULT RecordingManager::ProcessTextureTransforms(_In_ ID3D11Texture2D *pTextur
+@@ -853,14 +982,28 @@ HRESULT RecordingManager::ProcessTextureTransforms(_In_ ID3D11Texture2D *pTextur
  	if (RectWidth(videoInputFrameRect) != videoOutputFrameSize.cx
  		|| RectHeight(videoInputFrameRect) != videoOutputFrameSize.cy) {
  		RECT contentRect;
@@ -1034,7 +1064,7 @@ index 104dedd..42d6355 100644
  		int leftMargin = (int)max(0, round(((double)videoOutputFrameSize.cx - (double)RectWidth(contentRect))) / 2);
  		int topMargin = (int)max(0, round(((double)videoOutputFrameSize.cy - (double)RectHeight(contentRect))) / 2);
  
-@@ -872,9 +997,7 @@ HRESULT RecordingManager::ProcessTextureTransforms(_In_ ID3D11Texture2D *pTextur
+@@ -872,9 +1015,7 @@ HRESULT RecordingManager::ProcessTextureTransforms(_In_ ID3D11Texture2D *pTextur
  		Box.right = RectWidth(contentRect);
  		Box.bottom = RectHeight(contentRect);
  		m_DxResources.Context->CopySubresourceRegion(pCanvas, 0, leftMargin, topMargin, 0, pResizedFrameCopy, 0, &Box);
@@ -1045,7 +1075,7 @@ index 104dedd..42d6355 100644
  	}
  	if (ppProcessedTexture) {
  		*ppProcessedTexture = pProcessedTexture;
-@@ -997,6 +1120,12 @@ HRESULT RecordingManager::ProcessTexture(_In_ ID3D11Texture2D *pTexture, _Out_ I
+@@ -997,6 +1138,12 @@ HRESULT RecordingManager::ProcessTexture(_In_ ID3D11Texture2D *pTexture, _Out_ I
  	SIZE videoOutputFrameSize{};
  	RECT videoInputFrameRect{};
  	RETURN_ON_BAD_HR(hr = InitializeRects(m_CaptureManager->GetOutputSize(), &videoInputFrameRect, &videoOutputFrameSize));
@@ -1117,7 +1147,7 @@ index 2533904..5c9e361 100644
 \ No newline at end of file
 +};
 diff --git a/ScreenRecorderLibNative/ScreenCaptureManager.cpp b/ScreenRecorderLibNative/ScreenCaptureManager.cpp
-index d9a8072..7217cc6 100644
+index d9a8072..e685298 100644
 --- a/ScreenRecorderLibNative/ScreenCaptureManager.cpp
 +++ b/ScreenRecorderLibNative/ScreenCaptureManager.cpp
 @@ -3,6 +3,7 @@
@@ -1128,30 +1158,35 @@ index d9a8072..7217cc6 100644
  #include "CameraCapture.h"
  #include "VideoReader.h"
  #include "ImageReader.h"
-@@ -84,6 +85,22 @@ HRESULT ScreenCaptureManager::StartCapture(_In_ const std::vector<RECORDING_SOUR
+@@ -84,6 +85,27 @@ HRESULT ScreenCaptureManager::StartCapture(_In_ const std::vector<RECORDING_SOUR
  	m_IsInitialFrameWriteComplete = false;
  
  	HRESULT hr = E_FAIL;
-+	if (m_OutputOptions->GetRecorderMode() == RecorderModeInternal::Video &&
-+		m_EncoderOptions->GetIsFixedFramerate() && overlays.empty() &&
-+		!m_MouseOptions->IsMouseClicksDetected() && m_OutputOptions->GetSourceRectangle() &&
-+		!sources.empty() && std::all_of(sources.begin(), sources.end(), [](const RECORDING_SOURCE* s) {
++	const auto crop = m_OutputOptions->GetSourceRectangle();
++	const auto single = sources.size() == 1 ? sources.front() : nullptr;
++	const bool window = single && single->Type == RecordingSourceType::Window &&
++		(!crop || !IsValidRect(*crop)) && !single->SourceRect && !single->OutputSize && !single->Position &&
++		!single->IsBorderRequired.value_or(true) && single->IsVideoCaptureEnabled.value_or(true) &&
++		!single->IsVideoFramePreviewEnabled.value_or(false) && single->Stretch == TextureStretchMode::Uniform;
++	const bool displays = crop && !sources.empty() && std::all_of(sources.begin(), sources.end(), [](const RECORDING_SOURCE* s) {
 +			return s->Type == RecordingSourceType::Display &&
 +				(s->SourceApi == RecordingSourceApi::WindowsGraphicsCapture ||
 +				 s->SourceApi == RecordingSourceApi::ClipsyCapture) &&
 +				s->Position && !s->OutputSize && !s->IsVideoFramePreviewEnabled.value_or(false);
-+		})) {
++		});
++	if ((window || displays) && m_OutputOptions->GetRecorderMode() == RecorderModeInternal::Video &&
++		m_EncoderOptions->GetIsFixedFramerate() && overlays.empty() && !m_MouseOptions->IsMouseClicksDetected()) {
 +		m_direct = std::make_unique<DisplayCapture>(m_Device, m_DeviceContext,
 +			m_OutputOptions->GetStretch() == TextureStretchMode::Uniform ? m_OutputOptions->GetFrameSize().value_or(SIZE{}) : SIZE{},
 +			m_EncoderOptions->UseDirectNvenc, m_EncoderOptions->GetVideoFps());
-+		RETURN_ON_BAD_HR(m_direct->Initialize(sources, m_OutputRect, *m_OutputOptions->GetSourceRectangle()));
++		RETURN_ON_BAD_HR(m_direct->Initialize(sources, m_OutputRect, crop.value_or(RECT{})));
 +		m_IsCapturing = true;
 +		return S_OK;
 +	}
  	std::vector<RECORDING_SOURCE_DATA *> createdOutputs{};
  	RETURN_ON_BAD_HR(hr = CreateSharedSurf(sources, &createdOutputs, &m_OutputRect, &m_SharedSurf, &m_KeyMutex));
  	RETURN_ON_BAD_HR(hr = InitializeRecordingSources(createdOutputs, hErrorEvent));
-@@ -219,6 +236,7 @@ HRESULT ScreenCaptureManager::StopCapture()
+@@ -219,6 +241,7 @@ HRESULT ScreenCaptureManager::StopCapture()
  		return E_FAIL;
  	}
  	HRESULT hr = WaitForThreadTermination();
@@ -1159,7 +1194,7 @@ index d9a8072..7217cc6 100644
  	m_IsCapturing = false;
  	return hr;
  }
-@@ -227,12 +245,19 @@ HRESULT ScreenCaptureManager::CopyCurrentFrame(_Out_ CAPTURED_FRAME *pFrame)
+@@ -227,12 +250,19 @@ HRESULT ScreenCaptureManager::CopyCurrentFrame(_Out_ CAPTURED_FRAME *pFrame)
  {
  	EnterCriticalSection(&m_CriticalSection);
  	LeaveCriticalSectionOnExit leaveOnExit(&m_CriticalSection);
@@ -1181,7 +1216,7 @@ index d9a8072..7217cc6 100644
  	RtlZeroMemory(pFrame, sizeof(pFrame));
  	pFrame->Frame = pFrameCopy;
  	pFrame->PtrInfo = m_PtrInfo;
-@@ -240,8 +265,31 @@ HRESULT ScreenCaptureManager::CopyCurrentFrame(_Out_ CAPTURED_FRAME *pFrame)
+@@ -240,8 +270,31 @@ HRESULT ScreenCaptureManager::CopyCurrentFrame(_Out_ CAPTURED_FRAME *pFrame)
  	return S_OK;
  }
  
@@ -1214,7 +1249,7 @@ index d9a8072..7217cc6 100644
  	HRESULT hr;
  	auto  start = std::chrono::steady_clock::now();
  	bool haveNewFrame = false;
-@@ -543,15 +591,8 @@ UINT ScreenCaptureManager::GetUpdatedOverlayCount()
+@@ -543,15 +596,8 @@ UINT ScreenCaptureManager::GetUpdatedOverlayCount()
  
  void ScreenCaptureManager::InvalidateCaptureSources()
  {
@@ -1232,7 +1267,7 @@ index d9a8072..7217cc6 100644
  }
  std::vector<CAPTURE_RESULT *> ScreenCaptureManager::GetCaptureResults()
  {
-@@ -1299,7 +1340,8 @@ _Ret_maybenull_ CaptureBase *CreateCaptureInstance(_In_ RECORDING_SOURCE_BASE *p
+@@ -1299,7 +1345,8 @@ _Ret_maybenull_ CaptureBase *CreateCaptureInstance(_In_ RECORDING_SOURCE_BASE *p
  				if (pRecordingSource->SourceApi == RecordingSourceApi::DesktopDuplication) {
  					return new DesktopDuplicationCapture();
  				}
@@ -1242,7 +1277,7 @@ index d9a8072..7217cc6 100644
  					return new WindowsGraphicsCapture();
  				}
  				else {
-@@ -1399,4 +1441,4 @@ void ProcessCaptureHRESULT(_In_ HRESULT hr, _Inout_ CAPTURE_RESULT *pResult, _In
+@@ -1399,4 +1446,4 @@ void ProcessCaptureHRESULT(_In_ HRESULT hr, _Inout_ CAPTURE_RESULT *pResult, _In
  			pResult->Error = L"Unexpected error, aborting capture";
  			break;
  	}

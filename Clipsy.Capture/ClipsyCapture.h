@@ -30,6 +30,10 @@ CLIPSY_API HRESULT WINAPI ClipsyPrepare(BYTE* bgra, UINT capacity, uint64_t* key
 CLIPSY_API void WINAPI ClipsyReleaseDesktop(BOOL keepDevices = FALSE) noexcept;
 
 struct ClipsyOutput;
+struct ClipsyWindowStats {
+    unsigned received, evicted, peak, worker, reader;
+    int64_t maxStep; // WGC timestamps in 100 ns units
+};
 struct ClipsyVideoFrame {
     // Текстура BGRA8 или RGBA8 и форма курсора действительны до следующего чтения
     // или закрытия. Оба варианта ClipsyRender возвращают кодировщику BGRA8.
@@ -49,6 +53,10 @@ CLIPSY_API HRESULT WINAPI ClipsyOpenOutput(ID3D11Device* device, const wchar_t* 
     UINT width, UINT height, ClipsyOutput** output) noexcept;
 CLIPSY_API HRESULT WINAPI ClipsyOpenBufferedOutput(ID3D11Device* device, const wchar_t* name,
     UINT width, UINT height, BOOL cursor, UINT fps, ClipsyOutput** output) noexcept;
+// Окно остаётся единственным источником, даже если оно перекрыто другим окном.
+CLIPSY_API HRESULT WINAPI ClipsyOpenBufferedWindow(ID3D11Device* device, HWND window,
+    BOOL cursor, UINT fps, ClipsyOutput** output) noexcept;
+CLIPSY_API BOOL WINAPI ClipsyGetWindowStats(ClipsyOutput* output, ClipsyWindowStats* stats) noexcept;
 // Если указатель уже нарисован драйвером, запрос без него вернёт DXGI_ERROR_UNSUPPORTED.
 CLIPSY_API HRESULT WINAPI ClipsyReadOutput(ClipsyOutput* output, BOOL includeCursor, ClipsyVideoFrame* frame) noexcept;
 CLIPSY_API HRESULT WINAPI ClipsyWaitOutput(ClipsyOutput* output, BOOL includeCursor, DWORD timeoutMs,

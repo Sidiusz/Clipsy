@@ -97,6 +97,16 @@ struct ClipsyOutput {
         : buffered(std::make_unique<clipsy::BufferedVideo>(device, monitor,
             rect.right - rect.left, rect.bottom - rect.top, cursor != FALSE, fps)), bounds(rect) {}
 
+    ClipsyOutput(ID3D11Device* device, HWND window, BOOL cursor, UINT fps) {
+        using Item = clipsy::capture::GraphicsCaptureItem;
+        auto factory = winrt::get_activation_factory<Item, IGraphicsCaptureItemInterop>();
+        Item item{ nullptr };
+        check(factory->CreateForWindow(window, winrt::guid_of<Item>(), winrt::put_abi(item)));
+        auto size = item.Size();
+        buffered = std::make_unique<clipsy::BufferedVideo>(device, MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST),
+            size.Width, size.Height, cursor != FALSE, fps, std::move(item));
+    }
+
     ClipsyOutput(ID3D11Device* device, IDXGIOutput* output, const RECT& rect, bool readback)
         : bounds(rect) {
         ComPtr<IDXGIOutput5> modern;
@@ -538,6 +548,24 @@ HRESULT WINAPI ClipsyOpenBufferedOutput(ID3D11Device* device, const wchar_t* nam
     } catch (...) { return failure(); }
 }
 
+HRESULT WINAPI ClipsyOpenBufferedWindow(ID3D11Device* device, HWND window,
+    BOOL cursor, UINT fps, ClipsyOutput** output) noexcept {
+    if (!device || !window || !fps || !output) return E_INVALIDARG;
+    *output = nullptr;
+    Guard lock;
+    PhysicalPixels dpi;
+    clearDesktop();
+    try {
+        *output = new ClipsyOutput(device, window, cursor, fps);
+        ++recording;
+        return S_OK;
+    } catch (...) { return failure(); }
+}
+
+BOOL WINAPI ClipsyGetWindowStats(ClipsyOutput* output, ClipsyWindowStats* stats) noexcept {
+    return output && output->buffered && stats && output->buffered->windowStats(*stats);
+}
+
 HRESULT WINAPI ClipsyReadOutput(ClipsyOutput* output, BOOL includeCursor, ClipsyVideoFrame* frame) noexcept {
     return ClipsyWaitOutput(output, includeCursor, 0, frame);
 }
@@ -549,6 +577,7 @@ HRESULT WINAPI ClipsyWaitOutput(ClipsyOutput* output, BOOL includeCursor, DWORD 
         if (output->buffered) {
             frame->changed = output->buffered->read(includeCursor, timeoutMs, output->texture, output->present);
             if (frame->changed) {
+                output->bounds = output->buffered->bounds();
                 ++output->imageVersion;
                 if (output->video) output->video->setSource(output->texture.Get());
             }
