@@ -197,7 +197,7 @@ public sealed class FFmpegService
     /// success, so a kill mid-write (exit, crash) never leaves a truncated file under the final name.</summary>
     private async Task<bool> RunToFileAsync(List<string> args, string output, CancellationToken ct)
     {
-        var partial = PartialPath(output);
+        var partial = AvailablePartialPath(output);
         args.AddRange(new[] { "-y", partial });
         try
         {
@@ -216,6 +216,14 @@ public sealed class FFmpegService
     internal static string PartialPath(string output)
         => Path.Combine(Path.GetDirectoryName(output) ?? string.Empty,
             Path.GetFileNameWithoutExtension(output) + ".partial" + Path.GetExtension(output));
+
+    internal static string AvailablePartialPath(string output)
+    {
+        var path = PartialPath(output);
+        return File.Exists(path)
+            ? Path.Combine(Path.GetDirectoryName(output) ?? string.Empty, $"{Guid.NewGuid():N}.partial{Path.GetExtension(output)}")
+            : path;
+    }
 
     private async Task<HashSet<string>> GetEncodersAsync(CancellationToken ct)
     {

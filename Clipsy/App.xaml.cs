@@ -77,16 +77,7 @@ public partial class App : Application
         CaptureOverlayHost.Initialize(HostWindow.DispatcherQueue);
         StartWatchdogHeartbeat();
 
-        // Pre-create the tray menu after the XAML island is live.
-        _trayMenu = new Clipsy.Views.TrayMenuWindow();
-        _trayMenu.CaptureClicked              += OnCaptureRequested;
-        _trayMenu.OpenScreenshotsFolderClicked+= OnOpenFolderRequested;
-        _trayMenu.OpenVideoFolderClicked      += OnOpenVideoFolderRequested;
-        _trayMenu.SettingsClicked             += OnSettingsRequested;
-        _trayMenu.UpdateStatusClicked         += () => UpdateManager.PrimaryAction();
-        _trayMenu.ExitClicked                 += OnExitRequested;
         UpdateManager.Init(HostWindow.DispatcherQueue);
-        ToastService.Prewarm();
 
         SingleInstanceService.SetRequestHandler(HandleCliRequest);
         // A second launch must never replace an instance that is recording or still saving.
@@ -96,9 +87,12 @@ public partial class App : Application
         RegisterHotkeys();
         SettingsService.Instance.SettingsChanged += OnSettingsChangedRewireHotkeys;
 
-        // Pre-create + warm the Settings window off-screen so the first open is
-        // instant and never shows WinUI's black first-paint frame.
-        Clipsy.Views.Settings.SettingsWindow.Prewarm();
+        // Let pending hotkeys run before constructing the hidden XAML trees.
+        var low = Microsoft.UI.Dispatching.DispatcherQueuePriority.Low;
+        _uiQueue.TryEnqueue(low, EnsureTrayMenu);
+        _uiQueue.TryEnqueue(low, Clipsy.Views.Settings.SettingsWindow.Prewarm);
+        _uiQueue.TryEnqueue(low, CaptureOverlayHost.Prewarm);
+        ToastService.Prewarm();
 
         _ = CheckUpdatesIfDueAsync();
         StartUpdateTimer();
@@ -116,10 +110,6 @@ public partial class App : Application
         {
             if (Services.SettingsService.Instance.Settings.ModernScreenshotCapture)
                 _ = new Services.ScreenFreezeService().Capture(includeCursor: false);
-            // Force-load the overlay window type so its XAML resources are
-            // parsed/JITted before the user presses PrintScreen the first time.
-            _ = typeof(Views.CaptureOverlayWindow).Assembly;
-            _ = typeof(Views.Recording.RecordingHudWindow).Assembly;
         }
         catch (Exception ex)
         {
@@ -231,8 +221,21 @@ public partial class App : Application
                 return new CliResult(2, $"Unsupported live command: {request.Command}");
         }
     }
+    private void EnsureTrayMenu()
+    {
+        if (_trayMenu != null || _exiting) return;
+        _trayMenu = new Clipsy.Views.TrayMenuWindow();
+        _trayMenu.CaptureClicked              += OnCaptureRequested;
+        _trayMenu.OpenScreenshotsFolderClicked+= OnOpenFolderRequested;
+        _trayMenu.OpenVideoFolderClicked      += OnOpenVideoFolderRequested;
+        _trayMenu.SettingsClicked             += OnSettingsRequested;
+        _trayMenu.UpdateStatusClicked         += () => UpdateManager.PrimaryAction();
+        _trayMenu.ExitClicked                 += OnExitRequested;
+    }
+
     private void OnMenuRequested()
     {
+        EnsureTrayMenu();
         _trayMenu?.ShowAtCursor();
     }
 

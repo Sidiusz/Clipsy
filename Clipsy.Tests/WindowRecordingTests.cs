@@ -33,8 +33,14 @@ public class WindowRecordingTests
             for (int i = 0; i < samples.Length; i += 2) BitConverter.TryWriteBytes(samples.AsSpan(i), (short)(i % 2000));
             File.WriteAllBytes(pcm, samples);
 
-            var output = Path.Combine(dir, "out.mp4");
-            Assert.True(await ffmpeg.AddAppAudioAsync(video, pcm, videoHasAudio, output));
+            var output = Path.Combine(Directory.CreateDirectory(Path.Combine(dir, "saved")).FullName, "out.mp4");
+            var partial = FFmpegService.PartialPath(output);
+            if (videoHasAudio) File.WriteAllText(partial, "existing");
+            Assert.Equal(output, await RecordingController.AddAppAudioAsync(video, pcm, videoHasAudio, output));
+            Assert.False(File.Exists(video));
+            Assert.False(File.Exists(Path.Combine(dir, "v_app.mp4")));
+            if (videoHasAudio) Assert.Equal("existing", File.ReadAllText(partial));
+            else Assert.False(File.Exists(partial));
 
             var info = Probe(output);
             Assert.Contains("Video: h264", info);

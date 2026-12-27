@@ -89,7 +89,7 @@ internal static class CliScreenshotService
             // WebP can't hold a side over 16383 px: such an image is written as PNG, and named so.
             var actual = ScreenshotRenderer.EffectiveFormat(format, image.Width, image.Height);
             ext = ScreenshotRenderer.ExtensionFor(actual);
-            var bytes = ScreenshotRenderer.Encode(image.Bgra, image.Width, image.Height, actual, settings.JpgQuality);
+            var bytes = ScreenshotRenderer.EncodeSegment(image.Bgra, image.Width, image.Height, actual, settings.JpgQuality);
             if (saveFolder != null)
                 finalPath = SaveDialogService.WriteNewFile(saveFolder, "Clipsy", ext, bytes);
             else

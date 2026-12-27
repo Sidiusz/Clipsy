@@ -59,6 +59,7 @@ public sealed class RecordingController
     private IntPtr _window;              // window recordings: the recorded window
     private int? _audioPid;              // window recordings: the process whose audio replaces the system mix
     private string? _appAudioPath;
+    private string? _mixedTempPath;
     private bool _quick;                 // started by a hotkey: no HUD, no border
     private DispatcherQueueTimer? _windowWatch;
 
@@ -557,7 +558,6 @@ public sealed class RecordingController
                     Diagnostics.Log("Recorder finished on its own; saving what was recorded.");
                 var mode = _stopping ? _stopMode : StopMode.Save;
                 await WaitUntilReleasedAsync(filePath, ReleaseWaitMs);
-                if (mode != StopMode.Discard) filePath = await AddAppAudioAsync(filePath);
                 switch (mode)
                 {
                     case StopMode.SaveAs: await OfferSaveAsync(filePath); break;
@@ -568,7 +568,7 @@ public sealed class RecordingController
             catch (Exception ex)
             {
                 Diagnostics.Log("Recording save", ex);
-                await RescueAsync(filePath);
+                await RescueAsync(_mixedTempPath ?? filePath);
             }
             finally
             {
@@ -633,12 +633,18 @@ public sealed class RecordingController
     }
 
     // Joins the app's own audio to the video; on failure the recording is kept with its own audio only.
-    private async Task<string> AddAppAudioAsync(string video)
+    internal static async Task<string> AddAppAudioAsync(string video, string? pcm, bool hasAudio, string? finalMp4)
     {
-        var pcm = _appAudioPath;
         if (pcm == null || !File.Exists(pcm) || !File.Exists(video)) return video;
         var mixed = Path.Combine(Path.GetDirectoryName(video)!, Path.GetFileNameWithoutExtension(video) + "_app.mp4");
-        bool hasAudio = _service?.HasAudioTrack ?? false;
+        // FFmpeg already writes to a partial file and renames on success. Mux on
+        // the destination volume so a finished MP4 never needs a second full copy.
+        if (finalMp4 != null && await FFmpegService.Instance.AddAppAudioAsync(video, pcm, hasAudio, finalMp4)
+            && NonEmpty(finalMp4))
+        {
+            if (!string.Equals(video, finalMp4, StringComparison.OrdinalIgnoreCase)) TryDiscard(video);
+            return finalMp4;
+        }
         if (await FFmpegService.Instance.AddAppAudioAsync(video, pcm, hasAudio, mixed) && NonEmpty(mixed))
         {
             TryDiscard(video);
@@ -752,6 +758,13 @@ public sealed class RecordingController
             return dest;
         }
 
+        // GIF has no audio. For other containers keep the mixed source recoverable
+        // until the final remux or transcode has actually succeeded.
+        var mixed = await AddAppAudioAsync(src, _appAudioPath, _service?.HasAudioTrack ?? false,
+            destFmt == "mp4" && _transcodeCodec == null ? dest : null);
+        if (mixed == dest) return dest;
+        if (mixed != src) _mixedTempPath = mixed;
+        src = mixed;
         bool converted = false;
         if (_transcodeCodec != null && ffmpeg.IsAvailable)
         {
@@ -794,7 +807,7 @@ public sealed class RecordingController
             await RecordingFile.FinalizeAsync(src, dest);
             return;
         }
-        var partial = FFmpegService.PartialPath(dest);
+        var partial = FFmpegService.AvailablePartialPath(dest);
         try
         {
             File.Copy(src, partial, overwrite: true);
@@ -838,6 +851,7 @@ public sealed class RecordingController
     internal static async Task<bool> WaitUntilReleasedAsync(string path, int timeoutMs)
     {
         var sw = System.Diagnostics.Stopwatch.StartNew();
+        int delay = 8;
         while (true)
         {
             try
@@ -855,7 +869,8 @@ public sealed class RecordingController
                 Diagnostics.Log($"Recording file still in use after {sw.ElapsedMilliseconds}ms: {ex.Message}");
                 return false;
             }
-            await Task.Delay(100);
+            await Task.Delay(delay).ConfigureAwait(false);
+            delay = Math.Min(100, delay * 2);
         }
     }
 

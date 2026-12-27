@@ -39,10 +39,7 @@
         <!-- Dim mask as 4 solid bands around the selection hole. Solid rects are
              GPU-composited; a full-screen EvenOdd Path re-rasterized on the CPU
              every pointer move (the 4K selection-drag FPS killer). -->
-        <!-- Opacity starts at 0: the window's first frame is composed BEFORE
-             the intro animation runs, so a visible dim here flashed dark,
-             snapped transparent, then faded back in. -->
-        <Canvas x:Name="DimLayer" Opacity="0" IsHitTestVisible="False">
+        <Canvas x:Name="DimLayer" IsHitTestVisible="False">
             <Rectangle x:Name="DimTop"    Fill="{ThemeResource ClipsyOverlayDimBrush}" />
             <Rectangle x:Name="DimBottom" Fill="{ThemeResource ClipsyOverlayDimBrush}" />
             <Rectangle x:Name="DimLeft"   Fill="{ThemeResource ClipsyOverlayDimBrush}" />
@@ -535,14 +532,7 @@
                 HorizontalAlignment="Center"
                 VerticalAlignment="Top"
                 Margin="0,72,0,0"
-                Opacity="0"
                 IsHitTestVisible="False">
-            <!-- Starts hidden above its spot; the intro animation slides it in.
-                 Initial values match the animation's From so the pre-composed
-                 first frame shows nothing. -->
-            <Border.RenderTransform>
-                <TranslateTransform x:Name="HintTranslate" Y="-56" />
-            </Border.RenderTransform>
             <StackPanel Orientation="Horizontal" Spacing="14" VerticalAlignment="Center">
                 <TextBlock x:Name="HintText"
                            Text="Drag to select"

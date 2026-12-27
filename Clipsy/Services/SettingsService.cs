@@ -123,6 +123,9 @@ public sealed class AppSettings
         typeof(AppSettings).GetProperties(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance)
             .Where(p => p.CanRead && p.CanWrite).ToArray();
 
+    internal bool HasSameValues(AppSettings other)
+        => Properties.All(p => Equals(p.GetValue(this), p.GetValue(other)));
+
     /// <summary>Copies onto this instance only the properties that differ between baseline and edited.</summary>
     public void ApplyChanges(AppSettings baseline, AppSettings edited)
     {

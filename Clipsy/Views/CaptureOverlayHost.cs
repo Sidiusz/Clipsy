@@ -50,6 +50,28 @@ public static class CaptureOverlayHost
         _captureThread.Start();
     }
 
+    internal static void Prewarm()
+    {
+        if (_shuttingDown || _instance != null || Volatile.Read(ref _requestInFlight) != 0) return;
+        try { TrackWindow(CaptureOverlayWindow.CreateWarmWindow()); }
+        catch (Exception ex) { Diagnostics.Log("Overlay warm-up", ex); }
+    }
+
+    private static void TrackWindow(CaptureOverlayWindow win)
+    {
+        _instance = win;
+        win.Closed += (_, _) =>
+        {
+            if (_current == win)
+            {
+                CapturePriority.Restore();
+                _current = null;
+                Volatile.Write(ref _overlayVisible, 0);
+            }
+            if (_instance == win) _instance = null;
+        };
+    }
+
     public static void RequestOverlay()
     {
         var dq = _dispatcher;
@@ -167,18 +189,7 @@ public static class CaptureOverlayHost
             }
 
             var win = new CaptureOverlayWindow(frame);
-            win.Closed += (_, _) =>
-            {
-                if (_current == win)
-                {
-                    // Before the visible flag drops: a capture requested right after must boost again.
-                    CapturePriority.Restore();
-                    _current = null;
-                    Volatile.Write(ref _overlayVisible, 0);
-                }
-                if (_instance == win) _instance = null;
-            };
-            _instance = win;
+            TrackWindow(win);
             _current = win;
             win.Activate();
             Volatile.Write(ref _overlayVisible, 1);

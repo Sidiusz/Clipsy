@@ -58,9 +58,9 @@ public static class QuickCaptureService
                 var selection = new WinRect(monitor.Bounds.X - b.X, monitor.Bounds.Y - b.Y, monitor.Bounds.Width, monitor.Bounds.Height);
                 var image = ScreenshotRenderer.Render(frame, selection, Array.Empty<DrawElement>(), 1.0);
                 var fmt = ScreenshotRenderer.EffectiveFormat(ScreenshotRenderer.ParseFormat(settings.Settings.ScreenshotFormat), image.Width, image.Height);
-                var bytes = ScreenshotRenderer.Encode(image.Bgra, image.Width, image.Height, fmt, settings.Settings.JpgQuality);
+                var bytes = ScreenshotRenderer.EncodeSegment(image.Bgra, image.Width, image.Height, fmt, settings.Settings.JpgQuality);
                 var path = SaveDialogService.WriteNewFile(settings.GetEffectiveScreenshotFolder(), "Clipsy", ScreenshotRenderer.ExtensionFor(fmt), bytes);
-                NotificationService.ScreenshotSaved(Path.GetFileName(path), bytes.LongLength / 1024L, path);
+                NotificationService.ScreenshotSaved(Path.GetFileName(path), bytes.Count / 1024L, path);
                 AfterSaveAction.Run(path, settings.Settings.AfterSaveAction);
             }
             catch (Exception ex)

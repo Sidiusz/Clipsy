@@ -90,12 +90,12 @@ public sealed partial class CaptureOverlayWindow
         => new(_frame, _selectionRect, _drawing.Elements.Select(e => e.Clone()).ToArray(), DpiScale, _session);
 
     // WebP can't hold a side over 16383 px; such a render is written as PNG instead.
-    private static (byte[] Bytes, ScreenshotRenderer.OutputFormat Format) RenderForSave(
+    private static (ArraySegment<byte> Bytes, ScreenshotRenderer.OutputFormat Format) RenderForSave(
         RenderJob job, ScreenshotRenderer.OutputFormat fmt, int quality)
     {
         var image = ScreenshotRenderer.Render(job.Frame, job.Selection, job.Elements, job.Scale);
         var actual = ScreenshotRenderer.EffectiveFormat(fmt, image.Width, image.Height);
-        return (ScreenshotRenderer.Encode(image.Bgra, image.Width, image.Height, actual, quality), actual);
+        return (ScreenshotRenderer.EncodeSegment(image.Bgra, image.Width, image.Height, actual, quality), actual);
     }
 
     // A save/copy that finishes after the user moved on must not close the next capture.
@@ -178,11 +178,14 @@ public sealed partial class CaptureOverlayWindow
             var finalPath = knownExt ? result.Path : result.Path + "." + chosenExt;
 
             int quality = settings.Settings.JpgQuality;
-            var (bytes, actual) = await Task.Run(() => RenderForSave(job, fmt, quality));
-            if (actual != fmt) finalPath = IOPath.ChangeExtension(finalPath, ScreenshotRenderer.ExtensionFor(actual));
-            // Temp file + rename: a failed write never leaves the file being replaced truncated.
-            await Task.Run(() => SaveDialogService.WriteReplacing(finalPath, bytes));
-            NotificationService.ScreenshotSaved(IOPath.GetFileName(finalPath), bytes.LongLength / 1024L, finalPath);
+            var size = await Task.Run(() =>
+            {
+                var (bytes, actual) = RenderForSave(job, fmt, quality);
+                if (actual != fmt) finalPath = IOPath.ChangeExtension(finalPath, ScreenshotRenderer.ExtensionFor(actual));
+                SaveDialogService.WriteReplacing(finalPath, bytes);
+                return bytes.Count;
+            });
+            NotificationService.ScreenshotSaved(IOPath.GetFileName(finalPath), size / 1024L, finalPath);
             var dir = IOPath.GetDirectoryName(finalPath);
             if (!string.IsNullOrEmpty(dir))
             {

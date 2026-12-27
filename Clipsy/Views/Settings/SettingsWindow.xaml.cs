@@ -31,6 +31,7 @@ public sealed partial class SettingsWindow : Window
     private AppWindow? _appWindow;
     private AppSettings _draft;
     private AppSettings _initial = new();
+    private AppSettings? _loadedSettings;
     private readonly ObservableCollection<HotkeyRow> _hotkeyRows = new();
     private readonly HashSet<string> _dirty = new();
     private Button? _listeningButton;
@@ -240,7 +241,7 @@ public sealed partial class SettingsWindow : Window
         if (!_setupDone) return;
         try
         {
-            ApplyLocalization();
+            if (_displayLanguage != Strings.Lang) ApplyLocalization();
             RefreshNavIcons();
             ApplyTitleBarColors();
         }
@@ -309,12 +310,13 @@ public sealed partial class SettingsWindow : Window
         ArmReveal();
         try
         {
-            // Refresh values in case settings changed since warm-up.
-            _draft = SettingsService.Instance.Settings.Clone();
-            Load();
-            // Re-localize/re-tint: the spare's labels may be stale from warm time.
-            ApplyLocalization();
-            RefreshNavIcons();
+            // SaveState can change values without a SettingsChanged notification.
+            var live = SettingsService.Instance.Settings;
+            if (_loadedSettings?.HasSameValues(live) != true || _initialAutostart != AutostartService.IsEnabled())
+            {
+                _draft = live.Clone();
+                Load();
+            }
             // Promote tool-window → app window so it shows in taskbar/Alt+Tab.
             // The taskbar button re-evaluates only while hidden, so toggle around it.
             try
@@ -367,6 +369,9 @@ public sealed partial class SettingsWindow : Window
         Microsoft.UI.Xaml.Media.CompositionTarget.Rendering -= OnRevealFrame;
         _revealFallback?.Stop();
         SetCloak(false);
+        // Keep a live spare while this XAML window closes. Building it synchronously
+        // inside ShowOrActivate would block both the first paint and the first click.
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, Prewarm);
     }
 
     private void SetCloak(bool on)
@@ -451,7 +456,7 @@ public sealed partial class SettingsWindow : Window
     // doesn't steal focus, so this is safe to call any time.
     public static void Prewarm()
     {
-        if (_spare != null) return;
+        if (_spare != null || CaptureOverlayHost.IsShuttingDown) return;
         try { var w = new SettingsWindow(); w.Warm(); _spare = w; }
         catch (Exception ex) { Diagnostics.Show("SettingsWindow.Prewarm", ex); }
     }
@@ -474,7 +479,6 @@ public sealed partial class SettingsWindow : Window
             _open = _spare;
             _spare = null;
             _open?.Reveal();
-            Prewarm(); // refill the spare for next time
         }
         catch (Exception ex) { Diagnostics.Show("SettingsWindow.ShowOrActivate", ex); }
     }
@@ -529,6 +533,7 @@ public sealed partial class SettingsWindow : Window
     private void Load()
     {
         _loading = true;
+        _loadedSettings = _draft.Clone();
         if (!_draft.DebugUnlocked && NavDebug.IsChecked == true) NavGeneral.IsChecked = true;
         NavDebug.Visibility = _draft.DebugUnlocked ? Visibility.Visible : Visibility.Collapsed;
         LoadInputOptions(_draft.InputDisplay);
@@ -543,13 +548,13 @@ public sealed partial class SettingsWindow : Window
         foreach (var lang in TessdataService.Catalog)
             if (TessdataService.IsInstalled(lang.Code))
                 _tessSelectedCodes.Add(lang.Code);
-        BuildTessLangRows();
-        BuildPpOcrModelRows();
         UpdateOcrEngineSections();
-        BuildTranslateLangDropdowns();
         SelectComboByTag(TranslateServiceBox, _draft.TranslateService);
-        SelectComboByTag(TranslateFromBox,    _draft.TranslateFrom);
-        SelectComboByTag(TranslateToBox,      _draft.TranslateTo);
+        if (TranslateFromBox.Items.Count != 0)
+        {
+            SelectComboByTag(TranslateFromBox, _draft.TranslateFrom);
+            SelectComboByTag(TranslateToBox, _draft.TranslateTo);
+        }
         ScreenshotFolderBox.Text = string.IsNullOrEmpty(_draft.ScreenshotFolder)
             ? SettingsService.Instance.DefaultScreenshotFolder
             : _draft.ScreenshotFolder!;
@@ -620,7 +625,7 @@ public sealed partial class SettingsWindow : Window
 
         GifDitherSwitch.IsChecked = _draft.GifDither;
 
-        BuildHotkeyRows();
+        if (_hotkeyRows.Count != 0) BuildHotkeyRows();
         UpdateFfmpegSection();
 
         _initial = _draft.Clone();
@@ -1243,8 +1248,7 @@ public sealed partial class SettingsWindow : Window
             _initial = _draft.Clone();
             _dirty.Clear();
             ThemeService.ApplyTo(Content as FrameworkElement);
-            ApplyTitleBarColors();
-            ApplyLocalization();
+            // Replace already notified this window and the warm spare synchronously.
             UpdateDirtyVisuals();
             // Theme may have changed: re-tint nav icons once ActualTheme settles.
             DispatcherQueue.TryEnqueue(RefreshNavIcons);
@@ -1518,6 +1522,21 @@ public sealed partial class SettingsWindow : Window
         if (sender is not RadioButton rb) return;
         if (PaneGeneral is null) return;
         var key = rb.Tag as string;
+        if (key == "ocr" && TranslateFromBox.Items.Count == 0)
+        {
+            bool loading = _loading;
+            _loading = true;
+            try
+            {
+                BuildTessLangRows();
+                BuildPpOcrModelRows();
+                BuildTranslateLangDropdowns();
+                SelectComboByTag(TranslateFromBox, _draft.TranslateFrom);
+                SelectComboByTag(TranslateToBox, _draft.TranslateTo);
+            }
+            finally { _loading = loading; }
+        }
+        if (key == "hotkeys" && _hotkeyRows.Count == 0) BuildHotkeyRows();
         if (key != "info") _debugPresses = 0;
         if (key == "debug")
             DebugBuildInfo.Text = $"Clipsy {GetVersion()} ({RuntimeInformation.ProcessArchitecture})\n{RuntimeInformation.OSDescription}\n{RuntimeInformation.FrameworkDescription}";

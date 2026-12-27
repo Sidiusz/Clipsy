@@ -254,7 +254,7 @@ public static class SaveDialogService
 
     /// <summary>Writes a new "prefix_yyyyMMdd_HHmmss.ext" file ("_2", "_3"... when taken) and returns
     /// its path. CreateNew claims the name, so parallel saves can't overwrite each other.</summary>
-    public static string WriteNewFile(string folder, string prefix, string extension, byte[] bytes)
+    public static string WriteNewFile(string folder, string prefix, string extension, ReadOnlySpan<byte> bytes)
     {
         Directory.CreateDirectory(folder);
         var ext = extension.StartsWith('.') ? extension : "." + extension;
@@ -273,7 +273,7 @@ public static class SaveDialogService
 
     /// <summary>Replaces <paramref name="path"/> in one step: the bytes go to a temp file in the
     /// same folder first, so a failed write never leaves the existing file truncated.</summary>
-    public static void WriteReplacing(string path, byte[] bytes)
+    public static void WriteReplacing(string path, ReadOnlySpan<byte> bytes)
     {
         var full = Path.GetFullPath(path);
         var tmp = Path.Combine(Path.GetDirectoryName(full)!, $".{Path.GetFileName(full)}.{Guid.NewGuid():N}.tmp");
@@ -286,11 +286,11 @@ public static class SaveDialogService
         }
     }
 
-    private static void WriteAndClose(FileStream fs, string path, byte[] bytes)
+    private static void WriteAndClose(FileStream fs, string path, ReadOnlySpan<byte> bytes)
     {
         try
         {
-            using (fs) fs.Write(bytes, 0, bytes.Length);
+            using (fs) fs.Write(bytes);
         }
         catch
         {

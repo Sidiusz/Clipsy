@@ -42,6 +42,8 @@ public sealed class Win32ResizeOverlay(System.Drawing.Color accent)
     public double AspectRatio { get; set; }
 
     private int _dibW, _dibH;
+    private int _paintedWidth, _paintedHeight;
+    private static readonly Color Interior = Color.FromArgb(1, 0, 0, 0);
     private int WinX => _x - HandleMargin;
     private int WinY => _y - HandleMargin;
     private int WinW => _w + HandleMargin * 2;
@@ -137,6 +139,8 @@ public sealed class Win32ResizeOverlay(System.Drawing.Color accent)
         _bitmap = new Bitmap(_dibW, _dibH, _dibW * 4, System.Drawing.Imaging.PixelFormat.Format32bppPArgb, ppvBits);
         _g = System.Drawing.Graphics.FromImage(_bitmap);
         _g.SmoothingMode = SmoothingMode.AntiAlias;
+        _g.Clear(Interior);
+        _paintedWidth = _paintedHeight = 0;
     }
 
     private void FreeDib()
@@ -157,11 +161,31 @@ public sealed class Win32ResizeOverlay(System.Drawing.Color accent)
     {
         if (_g == null) return;
 
-        // Only the window's part of the DIB, which can be larger.
-        _g.SetClip(new Rectangle(0, 0, WinW, WinH));
-        // Interior alpha=1 black absorbs clicks invisibly; the margin around it stays transparent.
-        _g.Clear(System.Drawing.Color.FromArgb(1, 0, 0, 0));
+        // The DIB keeps an alpha=1 interior for hit testing. Restore only the
+        // old edges, including the area outside a shrinking window, before reuse.
         _g.CompositingMode = CompositingMode.SourceCopy;
+        _g.SmoothingMode = SmoothingMode.None;
+        if (_paintedWidth > 0)
+        {
+            _g.ResetClip();
+            using var fill = new SolidBrush(Interior);
+            int band = HandleMargin + HandleSize + 2;
+            int w = _paintedWidth, h = _paintedHeight;
+            if (w <= 2 * band || h <= 2 * band)
+                _g.FillRectangle(fill, 0, 0, w, h);
+            else
+            {
+                _g.FillRectangle(fill, 0, 0, w, band);
+                _g.FillRectangle(fill, 0, h - band, w, band);
+                _g.FillRectangle(fill, 0, band, band, h - 2 * band);
+                _g.FillRectangle(fill, w - band, band, band, h - 2 * band);
+            }
+        }
+        _paintedWidth = WinW;
+        _paintedHeight = WinH;
+        // Keep antialiased margins from bleeding into pixels exposed by a later grow.
+        _g.SetClip(new Rectangle(0, 0, WinW, WinH));
+        _g.SmoothingMode = SmoothingMode.AntiAlias;
         using (var clear = new SolidBrush(System.Drawing.Color.Transparent))
         {
             _g.FillRectangle(clear, 0, 0, WinW, HandleMargin);

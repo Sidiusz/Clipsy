@@ -92,7 +92,9 @@ public static class ScreenshotRenderer
         var rect = ToPixelRect(selectionDip, dpiScale, frame.PixelWidth, frame.PixelHeight);
         if (rect.Width == 0 || rect.Height == 0)
             throw new InvalidOperationException("Selection is outside the captured frame.");
-        var pixels = Crop(frame, rect);
+        // Encoders and the clipboard read the frozen pixels without modifying them.
+        var pixels = rect.Width == frame.PixelWidth && rect.Height == frame.PixelHeight
+            ? frame.PixelBytes : Crop(frame, rect);
         if (elements.Count > 0)
             pixels = BurnDrawings(pixels, rect, elements, dpiScale);
         return new RenderedImage(pixels, rect.Width, rect.Height);
@@ -184,6 +186,8 @@ public static class ScreenshotRenderer
     public static ArraySegment<byte> EncodeSegment(byte[] bgra, int width, int height, OutputFormat format, int quality)
     {
         format = EffectiveFormat(format, width, height);
+        if (format == OutputFormat.Png && (long)width * height >= 65536)
+            return ScreenshotPng.Encode(bgra, width, height);
         var handle = GCHandle.Alloc(bgra, GCHandleType.Pinned);
         try
         {

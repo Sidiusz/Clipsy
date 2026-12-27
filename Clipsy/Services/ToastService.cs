@@ -65,7 +65,7 @@ public static class ToastService
     {
         var dq = App.Current?.HostWindow?.DispatcherQueue;
         if (dq == null) return;
-        dq.TryEnqueue(EnsurePoolOnUiThread);
+        dq.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, EnsurePoolOnUiThread);
     }
 
     private static void EnsurePoolOnUiThread()

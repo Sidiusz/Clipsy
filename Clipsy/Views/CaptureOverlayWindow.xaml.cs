@@ -19,7 +19,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
-using Microsoft.UI.Xaml.Media.Animation;
+using Microsoft.UI.Xaml.Media.Imaging;
 using Microsoft.UI.Xaml.Shapes;
 using Windows.Foundation;
 using Windows.Graphics;
@@ -42,6 +42,8 @@ public sealed partial class CaptureOverlayWindow : Window
     private const double HandleHitInflate = 6.0;
 
     private ScreenFreezeService.FrozenFrame _frame;
+    private WriteableBitmap? _desktopBitmap;
+    private static readonly byte[] BlankPixels = new byte[64 * 1024];
     private readonly IntPtr _hwnd;
     private readonly AppWindow _appWindow;
     private readonly DrawingController _drawing;
@@ -52,7 +54,6 @@ public sealed partial class CaptureOverlayWindow : Window
 
     private InteractionMode _mode = InteractionMode.Idle;
     private int _session;
-    private Storyboard? _introStoryboard;
     private bool _hasSelection;
     private Rect _selectionRect;
     private Rect _selectionAtDragStart;
@@ -79,7 +80,19 @@ public sealed partial class CaptureOverlayWindow : Window
     private double _scanProgress;
     private double _scanDir = 1.0;
 
-    public CaptureOverlayWindow(ScreenFreezeService.FrozenFrame frame)
+    internal static CaptureOverlayWindow CreateWarmWindow()
+    {
+        // Build the window without retaining a desktop image or arming a reveal.
+        var frame = new ScreenFreezeService.FrozenFrame
+        {
+            PixelBytes = Array.Empty<byte>(), PixelWidth = 0, PixelHeight = 0,
+            VirtualBounds = ScreenFreezeService.GetVirtualScreenBounds(),
+            Monitors = Array.Empty<ScreenFreezeService.MonitorInfo>(),
+        };
+        return new CaptureOverlayWindow(frame, warmOnly: true);
+    }
+
+    public CaptureOverlayWindow(ScreenFreezeService.FrozenFrame frame, bool warmOnly = false)
     {
         _frame = frame;
         InitializeComponent();
@@ -113,7 +126,9 @@ public sealed partial class CaptureOverlayWindow : Window
             initialBounds.Width, initialBounds.Height, SWP_NOACTIVATE | SWP_SHOWWINDOW);
         // Load the frozen frame synchronously so the first composed frame
         // already shows the snapshot, not black-then-desktop.
-        TryLoadFrozenImage();
+        if (!warmOnly) TryLoadFrozenImage();
+        else if (initialBounds.Width > 0 && initialBounds.Height > 0)
+            _desktopBitmap = new WriteableBitmap(initialBounds.Width, initialBounds.Height);
 
         _drawing = new DrawingController();
         ApplyLocalization();
@@ -144,7 +159,10 @@ public sealed partial class CaptureOverlayWindow : Window
         };
         CursorPreviewLayer.Children.Add(_textPreview);
 
-        BuildScreenMenu();
+        OverlayMenu.Opening += (_, _) =>
+        {
+            if (SelectScreenMenu.Items.Count == 0) BuildScreenMenu();
+        };
         HookMenuHoverReset();
         Activated += OnActivated;
         Closed += OnOverlayClosed;
@@ -152,7 +170,8 @@ public sealed partial class CaptureOverlayWindow : Window
         _appWindow.Changed += OnOverlayAppWindowChanged;
         RootGrid.SizeChanged += OnRootGridSizeChanged;
         RootGrid.Loaded += (_, _) => RootGrid.XamlRoot.Changed += (_, _) => SyncXamlSizeToWindowDpi();
-        ArmReveal();
+        if (warmOnly) _closed = true;
+        else ArmReveal();
 
         SetTool(ToolKind.None);
     }
@@ -219,8 +238,10 @@ public sealed partial class CaptureOverlayWindow : Window
     // Re-cloaks and re-arms the cloak→reveal handshake; used by ctor and reuse.
     private int _composedCount;
     private bool _revealedByWatchdog;
-    private void ArmReveal()
+    private bool _placedWhileCloaked;
+    private void ArmReveal(bool placedWhileCloaked = false)
     {
+        _placedWhileCloaked = placedWhileCloaked;
         _cloaked = true;
         _revealed = false;
         _revealedByWatchdog = false;
@@ -228,8 +249,11 @@ public sealed partial class CaptureOverlayWindow : Window
         {
             int cloak = 1;
             DwmSetWindowAttribute(_hwnd, DWMWA_CLOAK, ref cloak, sizeof(int));
-            SetWindowLong(_hwnd, GWL_EXSTYLE, WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_LAYERED);
-            SetLayeredWindowAttributes(_hwnd, 0, 0, LWA_ALPHA);
+            if (!placedWhileCloaked)
+            {
+                SetWindowLong(_hwnd, GWL_EXSTYLE, WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_LAYERED);
+                SetLayeredWindowAttributes(_hwnd, 0, 0, LWA_ALPHA);
+            }
         }
         catch { }
         _composedCount = 0;
@@ -245,7 +269,12 @@ public sealed partial class CaptureOverlayWindow : Window
         _composedCount++;
         if (_composedCount < 2) return;
         Microsoft.UI.Xaml.Media.CompositionTarget.Rendering -= OnFirstFrames;
-        Uncloak();
+        if (_placedWhileCloaked)
+        {
+            _cloaked = false;
+            CompleteReveal();
+        }
+        else Uncloak();
     }
 
     // ---------- Window reuse ----------
@@ -253,17 +282,30 @@ public sealed partial class CaptureOverlayWindow : Window
 
     internal void PrepareForReuse(ScreenFreezeService.FrozenFrame frame)
     {
+        bool resetPending = _frame.PixelWidth != 0;
         _frame = frame;
         _closed = false;
         _session++;
-        ResetForReuse();
-        ConfigureAsOverlay();   // un-hides (SWP_SHOWWINDOW), resizes to current bounds
+        if (resetPending) ResetForReuse();
+        _revealed = false;
+        // A reused HWND already has the final presenter and borders. Place it once,
+        // behind DWM's cloak, so the first paint already has the destination DPI.
+        int cloak = 1;
+        bool placed = DwmSetWindowAttribute(_hwnd, DWMWA_CLOAK, ref cloak, sizeof(int)) == 0;
+        if (placed)
+        {
+            StripLayered();
+            var b = frame.VirtualBounds;
+            SetOverlayClientBounds(b.X, b.Y, b.Width, b.Height, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+            SyncXamlSizeToWindowDpi();
+            UpdateDimGeometry(null);
+        }
+        else ConfigureAsOverlay();
         TryLoadFrozenImage();   // swap in the new capture's bitmap
         // Monitors, language and bindings may have changed since the window was built.
         ApplyLocalization();
-        BuildScreenMenu();
         PositionHintOnPrimaryScreen();
-        ArmReveal();
+        ArmReveal(placed);
     }
 
     private static readonly ScreenFreezeService.FrozenFrame EmptyFrame = new()
@@ -290,12 +332,22 @@ public sealed partial class CaptureOverlayWindow : Window
         // Don't keep the last screenshot (tens of MB, and private) alive while idle in the tray.
         FrozenImage.Source = null;
         _frame = EmptyFrame;
-        GC.Collect(2, GCCollectionMode.Forced, blocking: false);
+        // Retain only blank storage. Forcing a generation-2 collection after every
+        // capture stalls the UI and unrelated image encoders.
+        if (_desktopBitmap != null)
+        {
+            using var buffer = _desktopBitmap.PixelBuffer.AsStream();
+            for (long left = buffer.Length; left > 0; left -= BlankPixels.Length)
+                buffer.Write(BlankPixels, 0, (int)Math.Min(left, BlankPixels.Length));
+            _desktopBitmap.Invalidate();
+        }
     }
 
     // Returns every interaction surface to its just-opened state.
     private void ResetForReuse()
     {
+        SelectScreenMenu.Items.Clear();
+        SelectWindowMenu.Items.Clear();
         if (_inOcrMode) ExitOcrMode();
         if (_tempEyedropper) ExitTempEyedropper(pick: false);
         if (_eyedropperActive) ExitEyedropperMode();
@@ -342,12 +394,6 @@ public sealed partial class CaptureOverlayWindow : Window
         // New capture → eyedropper must resample; drop the aliased buffer.
         _eyedropperPixels = null;
 
-        // Intro animation replays from these start values; a finished HoldEnd storyboard would pin them.
-        _introStoryboard?.Stop();
-        _introStoryboard = null;
-        DimLayer.Opacity = 0;
-        Hint.Opacity = 0;
-        HintTranslate.Y = 0;
         Hint.Visibility = Visibility.Visible;
     }
 
@@ -363,8 +409,14 @@ public sealed partial class CaptureOverlayWindow : Window
         _activeArrowVisual = null;
     }
 
+    private (string Language, string? SelectAll, string? Copy, string? Save)? _appliedLabels;
+
     private void ApplyLocalization()
     {
+        var s = SettingsService.Instance.Settings;
+        var labels = (Strings.Lang, s.HotkeySelectAll, s.HotkeyCopy, s.HotkeyScreenshotSilent);
+        if (_appliedLabels == labels) return;
+
         HintText.Text = Strings.Get("HintSelectArea");
         HintFullScreenLabel.Text = Strings.Get("HintFullScreen");
         HintCancelLabel.Text = Strings.Get("HintCancel");
@@ -412,7 +464,6 @@ public sealed partial class CaptureOverlayWindow : Window
         MenuCancel.Text       = Strings.Get("MenuCancel");
 
         // Shortcut hints follow the user's bindings, not the defaults.
-        var s = SettingsService.Instance.Settings;
         MenuSelectAll.KeyboardAcceleratorTextOverride = s.HotkeySelectAll;
         MenuCopy.KeyboardAcceleratorTextOverride      = s.HotkeyCopy;
         MenuSave.KeyboardAcceleratorTextOverride      = s.HotkeyScreenshotSilent;
@@ -426,6 +477,7 @@ public sealed partial class CaptureOverlayWindow : Window
                 Child = new TextBlock { Text = part.Trim(), Style = (Style)Application.Current.Resources["ClipsyMono"] },
             });
         }
+        _appliedLabels = labels;
     }
 
     // "Ctrl+S" → "Ctrl+Shift+S": Shift goes right before the key, as users write it.
@@ -715,7 +767,7 @@ public sealed partial class CaptureOverlayWindow : Window
     {
         if (_revealed) return;
         _revealed = true;
-        StripLayered();
+        if (!_placedWhileCloaked) StripLayered();
         int cloak = 0;
         DwmSetWindowAttribute(_hwnd, DWMWA_CLOAK, ref cloak, sizeof(int));
         // Shown with NOACTIVATE, so grab foreground/focus explicitly once visible.
@@ -724,7 +776,6 @@ public sealed partial class CaptureOverlayWindow : Window
         // Force a GPU redraw now the window is visible: a ClearAll invalidate
         // issued while hidden is dropped, leaving last capture's drawings.
         _drawing?.InvalidateCommitted();
-        PlayIntroAnimations();
         CaptureOverlayHost.OnRevealed(this, _revealedByWatchdog);
     }
 
@@ -760,64 +811,6 @@ public sealed partial class CaptureOverlayWindow : Window
             DwmSetWindowAttribute(_hwnd, DWMWA_CLOAK, ref cloak, sizeof(int));
         }
         catch { }
-    }
-
-    // Soft entrance: dim fades up ~120 ms, hint pill slides in. Masks the
-    // single-frame seam between desktop and frozen snapshot.
-    private void PlayIntroAnimations()
-    {
-        try
-        {
-            var sb = new Storyboard();
-
-            var dimFade = new DoubleAnimation
-            {
-                From = 0.0,
-                To = 1.0,
-                Duration = new Duration(TimeSpan.FromMilliseconds(120)),
-                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
-            };
-            Storyboard.SetTarget(dimFade, DimLayer);
-            Storyboard.SetTargetProperty(dimFade, "Opacity");
-            sb.Children.Add(dimFade);
-
-            if (Hint.Visibility == Visibility.Visible)
-            {
-                var hintSlide = new DoubleAnimation
-                {
-                    From = -56.0,
-                    To = 0.0,
-                    Duration = new Duration(TimeSpan.FromMilliseconds(200)),
-                    EnableDependentAnimation = true,
-                    EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
-                };
-                Storyboard.SetTarget(hintSlide, HintTranslate);
-                Storyboard.SetTargetProperty(hintSlide, "Y");
-                sb.Children.Add(hintSlide);
-
-                var hintFade = new DoubleAnimation
-                {
-                    From = 0.0,
-                    To = 1.0,
-                    Duration = new Duration(TimeSpan.FromMilliseconds(160)),
-                    EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
-                };
-                Storyboard.SetTarget(hintFade, Hint);
-                Storyboard.SetTargetProperty(hintFade, "Opacity");
-                sb.Children.Add(hintFade);
-            }
-
-            _introStoryboard = sb;
-            sb.Begin();
-        }
-        catch
-        {
-            // Cosmetic only — but the elements start hidden (Opacity 0 in
-            // XAML), so on any failure snap them to their final state.
-            DimLayer.Opacity = 1;
-            Hint.Opacity = 1;
-            HintTranslate.Y = 0;
-        }
     }
 
     private void OnRootGridSizeChanged(object sender, SizeChangedEventArgs e)
@@ -865,7 +858,9 @@ public sealed partial class CaptureOverlayWindow : Window
         try
         {
             // Raw BGRA straight into the WriteableBitmap; BitmapImage decodes async.
-            var wb = new Microsoft.UI.Xaml.Media.Imaging.WriteableBitmap(_frame.PixelWidth, _frame.PixelHeight);
+            var wb = _desktopBitmap;
+            if (wb == null || wb.PixelWidth != _frame.PixelWidth || wb.PixelHeight != _frame.PixelHeight)
+                wb = _desktopBitmap = new WriteableBitmap(_frame.PixelWidth, _frame.PixelHeight);
             using (var dst = wb.PixelBuffer.AsStream())
                 dst.Write(_frame.PixelBytes, 0, _frame.PixelBytes.Length);
             wb.Invalidate();

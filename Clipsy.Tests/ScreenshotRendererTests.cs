@@ -9,6 +9,25 @@ namespace Clipsy.Tests;
 
 public class ScreenshotRendererTests
 {
+    [Theory]
+    [InlineData(1, 1025)]
+    [InlineData(5, 16)]
+    [InlineData(6, 32)]
+    [InlineData(17, 257)]
+    [InlineData(1027, 747)]
+    [InlineData(1920, 1080)]
+    public void PngStripsRoundTripAllPixelsIncludingUnalignedTails(int width, int height)
+    {
+        var pixels = new byte[width * height * 4];
+        new Random(42).NextBytes(pixels);
+        var png = ScreenshotPng.Encode(pixels, width, height);
+        using var decoded = SkiaSharp.SKBitmap.Decode(png,
+            new SkiaSharp.SKImageInfo(width, height, SkiaSharp.SKColorType.Bgra8888, SkiaSharp.SKAlphaType.Opaque));
+        Assert.NotNull(decoded);
+        for (int i = 3; i < pixels.Length; i += 4) pixels[i] = 255;
+        Assert.True(decoded.GetPixelSpan().SequenceEqual(pixels));
+    }
+
     // Opaque grey frame with a unique blue value per pixel column so crops are verifiable.
     private static ScreenFreezeService.FrozenFrame Frame(int w, int h)
     {

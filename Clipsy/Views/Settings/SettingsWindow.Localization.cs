@@ -13,6 +13,8 @@ public sealed partial class SettingsWindow
         return Strings.Get(key) + "\n" + string.Format(Strings.Get("SettingDefault"), value);
     }
 
+    private string? _displayLanguage;
+
     private void ApplyLocalization()
     {
         var defaults = new AppSettings();
@@ -83,14 +85,14 @@ public sealed partial class SettingsWindow
         // Tess rows carry localized Install/Delete button text; rebuild so a
         // language switch re-renders them instead of keeping the old language.
         // Not mid-download: a rebuilt row would lose its progress and never show as installed.
-        if (_tessDownloadCts.Count == 0) BuildTessLangRows();
+        if (TranslateFromBox.Items.Count != 0 && _tessDownloadCts.Count == 0) BuildTessLangRows();
         LblTranslateService.Text = Strings.Get("LblTranslateService");
         HelperTranslation.Text   = Strings.Get("HelperTranslation");
         LblTranslateFrom.Text    = Strings.Get("LblTranslateFrom");
         HelperTranslateFrom.Text = Strings.Get("HelperTranslateFrom");
         LblTranslateTo.Text      = Strings.Get("LblTranslateTo");
         HelperTranslateTo.Text   = Strings.Get("HelperTranslateTo");
-        BuildTranslateLangDropdowns();
+        if (TranslateFromBox.Items.Count != 0) BuildTranslateLangDropdowns();
         HelperRemember.Text  = WithDefault("HelperRemember", defaults.RememberLastFolder);
         HelperCodec.Text    = Strings.Get("HelperCodec");
         HelperBitrate.Text  = WithDefault("HelperBitrate", string.Format(Strings.Get("BitrateMbps"), defaults.VideoBitrateMbps));
@@ -170,7 +172,7 @@ public sealed partial class SettingsWindow
         var defaultSuffix = " " + Strings.Get("SuffixDefault");
         OcrTesseract.Content = Strings.Get("OptTesseract");
         OcrPpOcrV5.Content = Strings.Get("OptPpOcrV5") + defaultSuffix;
-        if (_ppOcrDownloadCts.Count == 0) BuildPpOcrModelRows();
+        if (TranslateFromBox.Items.Count != 0 && _ppOcrDownloadCts.Count == 0) BuildPpOcrModelRows();
         OcrWinRt.Content   = Strings.Get("OptWinRtOcr");
         TrSvcBing.Content     = Strings.Get("OptBing");
         TrSvcGoogle.Content   = Strings.Get("OptGoogle") + defaultSuffix;
@@ -232,7 +234,7 @@ public sealed partial class SettingsWindow
         // Rebuild hotkey rows with localized labels (preserves bindings).
         var wasLoading = _loading;
         _loading = true;
-        BuildHotkeyRows();
+        if (_hotkeyRows.Count != 0) BuildHotkeyRows();
 
         // ComboBox caches the selected item's rendered content; toggle
         // SelectedIndex so the collapsed display re-renders the new text.
@@ -247,6 +249,7 @@ public sealed partial class SettingsWindow
         _loading = wasLoading;
         UpdateSidebarWidth();
         RenderUpdateStatus();
+        _displayLanguage = Strings.Lang;
     }
 
     private void UpdateSidebarWidth()
