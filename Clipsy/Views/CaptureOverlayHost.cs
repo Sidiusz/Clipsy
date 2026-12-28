@@ -81,7 +81,7 @@ public static class CaptureOverlayHost
         {
             dq.TryEnqueue(() =>
             {
-                try { _current?.Activate(); }
+                try { if (_current is { IsRevealed: true } current) current.Activate(); }
                 catch
                 {
                     _current = null;
@@ -155,7 +155,7 @@ public static class CaptureOverlayHost
         {
             if (_current != null)
             {
-                _current.Activate();
+                if (_current.IsRevealed) _current.Activate();
                 Volatile.Write(ref _overlayVisible, 1);
                 return;
             }
@@ -175,7 +175,6 @@ public static class CaptureOverlayHost
                 {
                     _instance.PrepareForReuse(frame);
                     _current = _instance;
-                    _current.Activate();
                     Volatile.Write(ref _overlayVisible, 1);
                     LogTiming("reuse", frame, requestTick, workerWaitMs, captureMs, queueMs, sw.ElapsedMilliseconds);
                     return;
@@ -191,7 +190,6 @@ public static class CaptureOverlayHost
             var win = new CaptureOverlayWindow(frame);
             TrackWindow(win);
             _current = win;
-            win.Activate();
             Volatile.Write(ref _overlayVisible, 1);
             LogTiming("new", frame, requestTick, workerWaitMs, captureMs, queueMs, sw.ElapsedMilliseconds);
         }
@@ -286,8 +284,9 @@ public static class CaptureOverlayHost
         if (dq == null || overlay == null) return;
 
         IntPtr fg = GetForegroundWindow();
-        if (fg != overlay.Hwnd && !withModifiers && IsCoveredBy(fg, overlay.Hwnd))
+        if (!withModifiers && (!overlay.IsRevealed || (fg != overlay.Hwnd && IsCoveredBy(fg, overlay.Hwnd))))
         {
+            // Escape also cancels a pending reveal before the overlay takes focus.
             // The Esc went to an app that took the focus while our overlay still hides it
             // from the user. Windows above the overlay (Start, Alt+Tab, Task Manager, our
             // own dialogs) are visible and get their Esc as usual.

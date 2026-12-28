@@ -13,9 +13,17 @@ namespace Clipsy.Tests;
 public class WindowRecordingTests
 {
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task App_audio_is_added_to_a_recording(bool videoHasAudio)
+    [InlineData(true, "mp4", null)]
+    [InlineData(false, "mp4", null)]
+    [InlineData(true, "avi", null)]
+    [InlineData(false, "mkv", null)]
+    [InlineData(false, "mp4", "AV1")]
+    [InlineData(true, "mkv", "AV1")]
+    [InlineData(false, "avi", "AV1")]
+    [InlineData(true, "mp4", "VP9")]
+    [InlineData(false, "mkv", "VP9")]
+    [InlineData(true, "avi", "VP9")]
+    public async Task App_audio_is_added_to_a_recording(bool videoHasAudio, string container, string? codec)
     {
         var ffmpeg = FFmpegService.Instance;
         if (!ffmpeg.IsAvailable) return;
@@ -33,18 +41,25 @@ public class WindowRecordingTests
             for (int i = 0; i < samples.Length; i += 2) BitConverter.TryWriteBytes(samples.AsSpan(i), (short)(i % 2000));
             File.WriteAllBytes(pcm, samples);
 
-            var output = Path.Combine(Directory.CreateDirectory(Path.Combine(dir, "saved")).FullName, "out.mp4");
+            var output = Path.Combine(Directory.CreateDirectory(Path.Combine(dir, "saved")).FullName, "out." + container);
             var partial = FFmpegService.PartialPath(output);
             if (videoHasAudio) File.WriteAllText(partial, "existing");
-            Assert.Equal(output, await RecordingController.AddAppAudioAsync(video, pcm, videoHasAudio, output));
-            Assert.False(File.Exists(video));
+            if (codec == null)
+            {
+                Assert.Equal(output, await RecordingController.AddAppAudioAsync(video, pcm, videoHasAudio, output));
+                Assert.False(File.Exists(video));
+            }
+            else
+            {
+                Assert.True(await ffmpeg.TranscodeAsync(video, output, codec, 2, rawPcm: pcm, videoHasAudio: videoHasAudio));
+            }
             Assert.False(File.Exists(Path.Combine(dir, "v_app.mp4")));
             if (videoHasAudio) Assert.Equal("existing", File.ReadAllText(partial));
             else Assert.False(File.Exists(partial));
 
             var info = Probe(output);
-            Assert.Contains("Video: h264", info);
-            Assert.Contains("Audio: aac", info);
+            Assert.Contains("Video: " + (codec?.ToLowerInvariant() ?? "h264"), info);
+            Assert.Contains(codec != null && container == "mkv" ? "Audio: opus" : "Audio: aac", info);
             var duration = System.Text.RegularExpressions.Regex.Match(info, @"Duration: 00:00:(\d+\.\d+)");
             Assert.True(duration.Success && double.Parse(duration.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture) >= 1.9,
                 "audio must be padded to the video's length: " + duration.Value);

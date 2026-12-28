@@ -633,17 +633,16 @@ public sealed class RecordingController
     }
 
     // Joins the app's own audio to the video; on failure the recording is kept with its own audio only.
-    internal static async Task<string> AddAppAudioAsync(string video, string? pcm, bool hasAudio, string? finalMp4)
+    internal static async Task<string> AddAppAudioAsync(string video, string? pcm, bool hasAudio, string? destination)
     {
         if (pcm == null || !File.Exists(pcm) || !File.Exists(video)) return video;
         var mixed = Path.Combine(Path.GetDirectoryName(video)!, Path.GetFileNameWithoutExtension(video) + "_app.mp4");
-        // FFmpeg already writes to a partial file and renames on success. Mux on
-        // the destination volume so a finished MP4 never needs a second full copy.
-        if (finalMp4 != null && await FFmpegService.Instance.AddAppAudioAsync(video, pcm, hasAudio, finalMp4)
-            && NonEmpty(finalMp4))
+        // Keep the original until FFmpeg has finalized the requested container.
+        if (destination != null && await FFmpegService.Instance.AddAppAudioAsync(video, pcm, hasAudio, destination)
+            && NonEmpty(destination))
         {
-            if (!string.Equals(video, finalMp4, StringComparison.OrdinalIgnoreCase)) TryDiscard(video);
-            return finalMp4;
+            if (!string.Equals(video, destination, StringComparison.OrdinalIgnoreCase)) TryDiscard(video);
+            return destination;
         }
         if (await FFmpegService.Instance.AddAppAudioAsync(video, pcm, hasAudio, mixed) && NonEmpty(mixed))
         {
@@ -758,23 +757,34 @@ public sealed class RecordingController
             return dest;
         }
 
-        // GIF has no audio. For other containers keep the mixed source recoverable
-        // until the final remux or transcode has actually succeeded.
-        var mixed = await AddAppAudioAsync(src, _appAudioPath, _service?.HasAudioTrack ?? false,
-            destFmt == "mp4" && _transcodeCodec == null ? dest : null);
+        bool hasAudio = _service?.HasAudioTrack ?? false;
+        string? codec = ffmpeg.IsAvailable ? _transcodeCodec : null;
+        if (codec != null)
+        {
+            NotificationService.Info("VideoConverting");
+            // Mix directly into the final encode. Keep the two-step path for recovery
+            // if this FFmpeg build cannot combine the streams in one pass.
+            if (File.Exists(_appAudioPath) && await ffmpeg.TranscodeAsync(src, dest, codec,
+                SettingsService.Instance.Settings.VideoBitrateMbps, rawPcm: _appAudioPath, videoHasAudio: hasAudio)
+                && NonEmpty(dest))
+            {
+                TryDiscard(src);
+                return dest;
+            }
+        }
+        var mixed = await AddAppAudioAsync(src, _appAudioPath, hasAudio, codec == null ? dest : null);
         if (mixed == dest) return dest;
         if (mixed != src) _mixedTempPath = mixed;
         src = mixed;
         bool converted = false;
-        if (_transcodeCodec != null && ffmpeg.IsAvailable)
+        if (codec != null)
         {
-            NotificationService.Info("VideoConverting");
-            converted = await ffmpeg.TranscodeAsync(src, dest, _transcodeCodec, SettingsService.Instance.Settings.VideoBitrateMbps) && NonEmpty(dest);
+            converted = await ffmpeg.TranscodeAsync(src, dest, codec, SettingsService.Instance.Settings.VideoBitrateMbps) && NonEmpty(dest);
             if (!converted)
             {
-                Diagnostics.Log($"{_transcodeCodec} transcode failed; keeping H.264");
+                Diagnostics.Log($"{codec} transcode failed; keeping H.264");
                 NotificationService.Post(NotificationLevel.Warning, "Clipsy",
-                    string.Format(Strings.Get("WarnTranscodeFailed"), _transcodeCodec), ToastCategory.Hint);
+                    string.Format(Strings.Get("WarnTranscodeFailed"), codec), ToastCategory.Hint);
             }
         }
         if (!converted && destFmt == "mp4")

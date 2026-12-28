@@ -463,6 +463,7 @@ public sealed partial class CaptureOverlayWindow
         HideToolbars();
         UpdateSelectionVisual();
         Hint.Visibility = Visibility.Visible;
+        SyncHintToCursor();
     }
 
     private void SetSelection(Rect rect)

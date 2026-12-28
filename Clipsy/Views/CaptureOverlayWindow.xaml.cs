@@ -11,12 +11,14 @@ using Clipsy.Drawing;
 using Clipsy.Localization;
 using Clipsy.Services;
 using Microsoft.Graphics.Canvas.UI.Xaml;
+using Microsoft.UI.Composition;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Input;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
@@ -238,6 +240,7 @@ public sealed partial class CaptureOverlayWindow : Window
     // Re-cloaks and re-arms the cloak→reveal handshake; used by ctor and reuse.
     private int _composedCount;
     private bool _revealedByWatchdog;
+    private bool _waitingForPresentation;
     private bool _placedWhileCloaked;
     private void ArmReveal(bool placedWhileCloaked = false)
     {
@@ -245,6 +248,7 @@ public sealed partial class CaptureOverlayWindow : Window
         _cloaked = true;
         _revealed = false;
         _revealedByWatchdog = false;
+        _waitingForPresentation = false;
         try
         {
             int cloak = 1;
@@ -260,21 +264,62 @@ public sealed partial class CaptureOverlayWindow : Window
         _refitCount = 0;
         Microsoft.UI.Xaml.Media.CompositionTarget.Rendering -= OnFirstFrames;
         Microsoft.UI.Xaml.Media.CompositionTarget.Rendering += OnFirstFrames;
-        StartRevealWatchdog();
+        _ = WatchForStalledRevealAsync(_session);
     }
 
-    // Frame decodes synchronously, so the 2nd tick is guaranteed to contain it.
+    // Rendering is a pre-paint callback. The bitmap can still be in the GPU queue.
     private void OnFirstFrames(object? s, object e)
     {
+        if (_closed) return;
         _composedCount++;
         if (_composedCount < 2) return;
         Microsoft.UI.Xaml.Media.CompositionTarget.Rendering -= OnFirstFrames;
         if (_placedWhileCloaked)
         {
             _cloaked = false;
-            CompleteReveal();
+            _ = RevealAfterCompositionAsync(_session);
         }
         else Uncloak();
+    }
+
+    private async Task RevealAfterCompositionAsync(int session)
+    {
+        if (session != _session || _closed || _revealed || _waitingForPresentation) return;
+        _waitingForPresentation = true;
+        try
+        {
+            // Leave the XAML render callback before submitting the image visual.
+            await Task.Yield();
+            if (session != _session || _closed || _revealed) return;
+            SyncHintToCursor();
+            if (FrozenImage.Source == null)
+            {
+                CloseDeferred();
+                return;
+            }
+            var image = ElementCompositionPreview.GetElementVisual(FrozenImage);
+            var compositor = image.Compositor;
+            var completed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            using var animation = compositor.CreateScalarKeyFrameAnimation();
+            animation.InsertKeyFrame(1, 1);
+            animation.Duration = TimeSpan.FromMilliseconds(1);
+            // The compositor completes this batch on its own clock, after the
+            // image reaches full opacity. A UI-thread commit alone can run ahead.
+            using var batch = compositor.CreateScopedBatch(CompositionBatchTypes.Animation);
+            batch.Completed += (_, _) => completed.TrySetResult();
+            try { image.StartAnimation("Opacity", animation); }
+            finally { batch.End(); }
+            await completed.Task.WaitAsync(TimeSpan.FromMilliseconds(450));
+            if (session != _session || _closed || _revealed) return;
+            Marshal.ThrowExceptionForHR(await Task.Run(DwmFlush));
+            if (session == _session && !_closed && !_revealed) CompleteReveal();
+        }
+        catch (Exception ex)
+        {
+            if (session != _session || _closed || _revealed) return;
+            Diagnostics.Log("Overlay composition failed", ex);
+            CloseDeferred();
+        }
     }
 
     // ---------- Window reuse ----------
@@ -288,6 +333,7 @@ public sealed partial class CaptureOverlayWindow : Window
         _session++;
         if (resetPending) ResetForReuse();
         _revealed = false;
+        TryLoadFrozenImage();
         // A reused HWND already has the final presenter and borders. Place it once,
         // behind DWM's cloak, so the first paint already has the destination DPI.
         int cloak = 1;
@@ -301,7 +347,6 @@ public sealed partial class CaptureOverlayWindow : Window
             UpdateDimGeometry(null);
         }
         else ConfigureAsOverlay();
-        TryLoadFrozenImage();   // swap in the new capture's bitmap
         // Monitors, language and bindings may have changed since the window was built.
         ApplyLocalization();
         PositionHintOnPrimaryScreen();
@@ -486,6 +531,31 @@ public sealed partial class CaptureOverlayWindow : Window
         if (string.IsNullOrWhiteSpace(quickSave)) return string.Empty;
         int i = quickSave.LastIndexOf('+');
         return i < 0 ? "Shift+" + quickSave : quickSave[..(i + 1)] + "Shift+" + quickSave[(i + 1)..];
+    }
+
+    private void SyncHintToCursor()
+    {
+        var b = _frame.VirtualBounds;
+        if (b.Width <= 0 || b.Height <= 0) return;
+        var pos = GetCursorPos(out var p)
+            ? new Point((p.X - b.X) * RootGrid.ActualWidth / b.Width,
+                        (p.Y - b.Y) * RootGrid.ActualHeight / b.Height)
+            : new Point(-1000, -1000);
+        UpdateHintProximity(pos);
+    }
+
+    private void UpdateHintProximity(Point pos)
+    {
+        const double fadeStart = 112, fullyHidden = 16;
+        var origin = Hint.ActualOffset;
+        double x = pos.X - origin.X, y = pos.Y - origin.Y;
+        double dx = Math.Max(0, Math.Max(-x, x - Hint.ActualWidth));
+        double dy = Math.Max(0, Math.Max(-y, y - Hint.ActualHeight));
+        double distance = Math.Sqrt(dx * dx + dy * dy);
+        // Squaring the approach makes the last half of the fade happen near the edge.
+        double approach = Math.Clamp((fadeStart - distance) / (fadeStart - fullyHidden), 0, 1);
+        double opacity = 1 - approach * approach;
+        if (Hint.Opacity != opacity) Hint.Opacity = opacity;
     }
 
     private void PositionHintOnPrimaryScreen()
@@ -737,7 +807,7 @@ public sealed partial class CaptureOverlayWindow : Window
         void OnPostMoveTick(object? s, object e)
         {
             // Dismissed or reopened meanwhile: this reveal belongs to a capture that's gone.
-            if (session != _session)
+            if (session != _session || _closed || _waitingForPresentation)
             {
                 Microsoft.UI.Xaml.Media.CompositionTarget.Rendering -= OnPostMoveTick;
                 return;
@@ -750,12 +820,13 @@ public sealed partial class CaptureOverlayWindow : Window
             }
             if (ticksAfterMove < 3) return;
             Microsoft.UI.Xaml.Media.CompositionTarget.Rendering -= OnPostMoveTick;
-            CompleteReveal();
+            _ = RevealAfterCompositionAsync(session);
         }
     }
 
     private void StripLayered()
     {
+        if ((GetWindowLong(_hwnd, GWL_EXSTYLE) & WS_EX_LAYERED) == 0) return;
         // Strip WS_EX_LAYERED while cloaked: a full-screen layered window takes
         // DWM's slow path and caps FPS on high-refresh monitors.
         SetWindowLong(_hwnd, GWL_EXSTYLE, WS_EX_TOPMOST | WS_EX_TOOLWINDOW);
@@ -766,45 +837,40 @@ public sealed partial class CaptureOverlayWindow : Window
     private void CompleteReveal()
     {
         if (_revealed) return;
-        _revealed = true;
-        if (!_placedWhileCloaked) StripLayered();
         int cloak = 0;
-        DwmSetWindowAttribute(_hwnd, DWMWA_CLOAK, ref cloak, sizeof(int));
+        Marshal.ThrowExceptionForHR(DwmSetWindowAttribute(_hwnd, DWMWA_CLOAK, ref cloak, sizeof(int)));
         // Shown with NOACTIVATE, so grab foreground/focus explicitly once visible.
+        Activate();
         ForceForeground(_hwnd);
         RootGrid.Focus(FocusState.Programmatic);
+        _revealed = true;
         // Force a GPU redraw now the window is visible: a ClearAll invalidate
         // issued while hidden is dropped, leaving last capture's drawings.
         _drawing?.InvalidateCommitted();
         CaptureOverlayHost.OnRevealed(this, _revealedByWatchdog);
     }
 
-    // Composition ticks can stall under load; force the reveal so the overlay
-    // never gets stuck invisible (which would pin _current and block captures).
-    private void StartRevealWatchdog()
+    // If XAML ticks stall, finish positioning but still wait for the compositor.
+    private async Task WatchForStalledRevealAsync(int session)
     {
-        var wd = DispatcherQueue.CreateTimer();
-        wd.Interval = TimeSpan.FromMilliseconds(450);
-        wd.IsRepeating = false;
-        int session = _session;
-        wd.Tick += (_, _) =>
-        {
-            if (_revealed || _closed || session != _session) return;
-            _revealedByWatchdog = true;
-            _cloaked = false;
-            var b = _frame.VirtualBounds;
-            SetOverlayClientBounds(b.X, b.Y, b.Width, b.Height, SWP_NOACTIVATE);
-            SyncXamlSizeToWindowDpi();
-            PositionHintOnPrimaryScreen();
-            CompleteReveal();
-        };
-        wd.Start();
+        await Task.Delay(450);
+        if (_revealed || _closed || _waitingForPresentation || session != _session) return;
+        Microsoft.UI.Xaml.Media.CompositionTarget.Rendering -= OnFirstFrames;
+        _revealedByWatchdog = true;
+        _cloaked = false;
+        var b = _frame.VirtualBounds;
+        SetOverlayClientBounds(b.X, b.Y, b.Width, b.Height, SWP_NOACTIVATE);
+        SyncXamlSizeToWindowDpi();
+        PositionHintOnPrimaryScreen();
+        StripLayered();
+        await RevealAfterCompositionAsync(session);
     }
 
     // Cloak instantly before Close(): tearing down while visible paints the
     // black redirection surface for a frame (the flash on cancel/save).
     internal void HideForClose()
     {
+        _closed = true;
         try
         {
             int cloak = 1;
@@ -869,6 +935,7 @@ public sealed partial class CaptureOverlayWindow : Window
         }
         catch (Exception ex)
         {
+            FrozenImage.Source = null;
             Diagnostics.Log("FrozenImage sync load failed", ex);
         }
     }
@@ -901,6 +968,12 @@ public sealed partial class CaptureOverlayWindow : Window
 
     [DllImport("user32.dll")]
     private static extern bool ClientToScreen(IntPtr hWnd, ref WIN32POINT lpPoint);
+
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmFlush();
+
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongW")]
+    private static extern uint GetWindowLong(IntPtr hWnd, int nIndex);
 
     [DllImport("user32.dll")]
     private static extern int SetWindowLong(IntPtr hWnd, int nIndex, uint dwNewLong);

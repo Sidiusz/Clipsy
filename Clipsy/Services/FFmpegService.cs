@@ -152,29 +152,40 @@ public sealed class FFmpegService
     public Task<bool> RemuxAsync(string input, string output, CancellationToken ct = default)
         => RunToFileAsync(new List<string> { "-i", input, "-map", "0", "-c", "copy" }, output, ct);
 
-    /// <summary>Adds a recorded app's raw audio to a recording, mixed with the recording's own (mic) track
-    /// when it has one. The video stream is copied; the audio is padded to the video's length.</summary>
-    public Task<bool> AddAppAudioAsync(string video, string rawPcm, bool videoHasAudio, string output, CancellationToken ct = default)
+    private static List<string> AppAudioInputs(string video, string rawPcm, bool videoHasAudio)
     {
-        if (!IsAvailable) return Task.FromResult(false);
-        var filter = videoHasAudio
-            ? "[1:a]apad[app];[0:a][app]amix=inputs=2:duration=first:dropout_transition=0:normalize=0[a]"
-            : "[1:a]apad[a]";
-        return RunToFileAsync(new List<string>
+        var args = new List<string>
         {
             "-i", video,
             "-f", "s16le", "-ar", ProcessAudioCapture.SampleRate.ToString(), "-ac", ProcessAudioCapture.Channels.ToString(), "-i", rawPcm,
-            "-filter_complex", filter, "-map", "0:v", "-map", "[a]",
-            "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-shortest", "-movflags", "+faststart",
-        }, output, ct);
+            "-map", "0:v"
+        };
+        if (videoHasAudio)
+            args.AddRange(new[] { "-filter_complex", "[1:a]apad[app];[0:a][app]amix=inputs=2:duration=first:dropout_transition=0:normalize=0[a]", "-map", "[a]" });
+        else
+            args.AddRange(new[] { "-map", "1:a", "-af", "apad", "-filter_threads", "1" });
+        args.Add("-shortest");
+        return args;
+    }
+
+    public Task<bool> AddAppAudioAsync(string video, string rawPcm, bool videoHasAudio, string output, CancellationToken ct = default)
+    {
+        if (!IsAvailable) return Task.FromResult(false);
+        var args = AppAudioInputs(video, rawPcm, videoHasAudio);
+        args.AddRange(new[] { "-c:v", "copy", "-c:a", "aac", "-b:a", "192k" });
+        if (Path.GetExtension(output).Equals(".mp4", StringComparison.OrdinalIgnoreCase))
+            args.AddRange(new[] { "-movflags", "+faststart" });
+        return RunToFileAsync(args, output, ct);
     }
 
     /// <summary>Re-encodes a finished H.264 recording to VP9 or AV1 (Opus audio) in MKV.</summary>
-    public async Task<bool> TranscodeAsync(string input, string output, string codec, int bitrateMbps, CancellationToken ct = default)
+    public async Task<bool> TranscodeAsync(string input, string output, string codec, int bitrateMbps,
+        CancellationToken ct = default, string? rawPcm = null, bool videoHasAudio = false)
     {
         if (!IsAvailable) return false;
         var encoders = await GetEncodersAsync(ct);
-        var args = new List<string> { "-i", input, "-map", "0" };
+        var args = rawPcm == null ? new List<string> { "-i", input, "-map", "0" }
+            : AppAudioInputs(input, rawPcm, videoHasAudio);
         if (codec == "AV1")
         {
             if (encoders.Contains("libsvtav1")) args.AddRange(new[] { "-c:v", "libsvtav1", "-preset", "8" });
@@ -189,7 +200,9 @@ public sealed class FFmpegService
         args.AddRange(new[] { "-b:v", $"{Math.Clamp(bitrateMbps, 1, 50)}M" });
         // Opus only where every player expects it; MP4/AVI keep the recorder's AAC.
         bool opus = encoders.Contains("libopus") && Path.GetExtension(output).Equals(".mkv", StringComparison.OrdinalIgnoreCase);
-        args.AddRange(opus ? new[] { "-c:a", "libopus", "-b:a", "128k" } : new[] { "-c:a", "copy" });
+        if (opus) args.AddRange(new[] { "-c:a", "libopus", "-b:a", "128k" });
+        else if (rawPcm != null) args.AddRange(new[] { "-c:a", "aac", "-b:a", "192k" });
+        else args.AddRange(new[] { "-c:a", "copy" });
         return await RunToFileAsync(args, output, ct);
     }
 

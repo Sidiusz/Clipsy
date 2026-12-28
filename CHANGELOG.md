@@ -4,6 +4,12 @@ Detailed notes for every release (English and Russian) are in
 [`.github/release-notes/`](.github/release-notes/) and on the
 [Releases](https://github.com/Sidiusz/Clipsy/releases) page; the in-app changelog shows the same text.
 
+## 1.1.5
+
+Clipsy Capture, a 120 FPS recording option, multiline text and alignment controls,
+faster screen selection and saving, and fixes for window recording and drawing shapes.
+See [1.1.5.md](.github/release-notes/1.1.5.md).
+
 ## 1.1.4
 
 Direct NVIDIA NVENC encoding for H.264 and H.265, smoother high-resolution recordings under heavy

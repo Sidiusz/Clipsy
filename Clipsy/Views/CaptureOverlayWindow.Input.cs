@@ -178,6 +178,9 @@ public sealed partial class CaptureOverlayWindow
         var pos = e.GetCurrentPoint(RootGrid).Position;
         _lastPointerPos = pos;
 
+        if (!_hasSelection && Hint.Visibility == Visibility.Visible)
+            UpdateHintProximity(pos);
+
         // Hold the configured modifier over a draw tool to temporarily eyedrop;
         // releasing it (or clicking) picks the colour and returns to drawing.
         if (!_inOcrMode && _drawing.Settings.Tool != ToolKind.None && _activeTextBox == null)
